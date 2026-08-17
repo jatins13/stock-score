@@ -216,3 +216,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# generated reports
+out/
+data/filings/
+
+# editors / OS
+.idea/
+.DS_Store
+
+# redundant archive of docs/StockScore_Design/*.html
+docs/*.zip

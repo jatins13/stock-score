@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StockScore — Personal Build Plan &amp; Design Rationale</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0B2942;--ink-2:#071E30;--navy:#14395C;
+    --emerald:#177E5E;--emerald-dk:#0F5C44;--emerald-soft:#E6F1EC;
+    --paper:#FBFAF7;--panel:#F2F5F4;--panel-2:#EAF0EE;
+    --line:#DBE4E1;--line-2:#C7D3CF;--muted:#5A6B72;
+    --amber:#B45309;--amber-soft:#FBF1E4;--red:#9A3324;--code-bg:#0E2233;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 28px;}
+
+  header.hero{background:linear-gradient(160deg,var(--ink-2) 0%,var(--ink) 55%,var(--navy) 100%);
+    color:#EAF1F5;padding:64px 0 56px;position:relative;overflow:hidden;}
+  header.hero::after{content:"";position:absolute;right:-120px;top:-120px;width:420px;height:420px;
+    background:radial-gradient(circle,rgba(23,126,94,.28),transparent 70%);}
+  .hero .wrap{position:relative;z-index:2;}
+  .eyebrow{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.22em;
+    text-transform:uppercase;color:#7FD4B4;margin:0 0 18px;}
+  h1{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(32px,5vw,52px);
+    line-height:1.05;margin:0 0 18px;letter-spacing:-.01em;}
+  h1 .green{color:#7FD4B4;font-style:italic;}
+  .lede{font-size:18px;max-width:730px;color:#C6D6DF;margin:0 0 26px;}
+  .hero-meta{display:flex;flex-wrap:wrap;gap:10px;}
+  .chip{font-family:'JetBrains Mono',monospace;font-size:12px;border:1px solid rgba(127,212,180,.35);
+    color:#BFE6D6;border-radius:999px;padding:6px 13px;background:rgba(23,126,94,.10);}
+
+  section{padding:52px 0;border-bottom:1px solid var(--line);}
+  section:last-of-type{border-bottom:none;}
+  .kicker{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--emerald);margin:0 0 10px;display:flex;align-items:center;gap:12px;}
+  .kicker .num{color:var(--line-2);}
+  h2{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,34px);
+    line-height:1.12;margin:0 0 16px;letter-spacing:-.01em;color:var(--ink);}
+  h3{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:21px;margin:30px 0 10px;color:var(--ink);}
+  p{margin:0 0 16px;}
+  .muted{color:var(--muted);}
+  a{color:var(--emerald-dk);}
+  strong{color:var(--ink);font-weight:600;}
+
+  .callout{border-left:3px solid var(--emerald);background:var(--emerald-soft);
+    padding:18px 22px;border-radius:0 10px 10px 0;margin:22px 0;}
+  .callout.warn{border-left-color:var(--amber);background:var(--amber-soft);}
+  .callout .tag{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--emerald-dk);font-weight:600;display:block;margin-bottom:6px;}
+  .callout.warn .tag{color:var(--amber);}
+  .callout p:last-child{margin-bottom:0;}
+
+  .diagram-frame{background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px;margin:8px 0 4px;
+    box-shadow:0 1px 0 rgba(11,41,66,.04);}
+  .diagram-frame svg{width:100%;height:auto;display:block;}
+  figcaption{font-size:13px;color:var(--muted);margin-top:12px;text-align:center;}
+
+  /* decision cards */
+  .decisions{display:grid;grid-template-columns:1fr;gap:0;margin-top:22px;}
+  .dec{display:grid;grid-template-columns:52px 1fr;gap:18px;padding:20px 0;border-bottom:1px solid var(--line);}
+  .dec:last-child{border-bottom:none;}
+  .dec .d-num{font-family:'JetBrains Mono',monospace;font-weight:500;color:var(--emerald);font-size:14px;padding-top:2px;}
+  .dec h4{font-family:'Fraunces',serif;font-size:19px;font-weight:600;margin:0 0 4px;color:var(--ink);}
+  .dec .why{font-size:14.5px;margin:0 0 8px;color:#33454d;}
+  .dec .tradeoff{font-size:13.5px;color:var(--muted);border-left:2px solid var(--line-2);padding-left:12px;margin:0;}
+  .dec .tradeoff b{color:var(--amber);font-weight:600;}
+
+  .table-scroll{overflow-x:auto;margin:20px 0;border:1px solid var(--line);border-radius:12px;}
+  table{border-collapse:collapse;width:100%;font-size:14px;min-width:640px;}
+  th,td{text-align:left;padding:12px 15px;border-bottom:1px solid var(--line);vertical-align:top;}
+  thead th{background:var(--ink);color:#DCE7EC;font-family:'JetBrains Mono',monospace;font-size:11px;
+    letter-spacing:.08em;text-transform:uppercase;font-weight:500;border-bottom:none;}
+  tbody tr:last-child td{border-bottom:none;}
+  tbody tr:nth-child(even){background:var(--panel);}
+  td b{color:var(--ink);}
+  .mono{font-family:'JetBrains Mono',monospace;font-size:12.5px;}
+  .yes{color:var(--emerald-dk);font-weight:600;}
+  .part{color:var(--amber);font-weight:600;}
+
+  code{font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--panel-2);
+    padding:2px 6px;border-radius:4px;color:var(--emerald-dk);}
+  pre{background:var(--code-bg);color:#D6E6DE;border-radius:10px;padding:18px 20px;overflow-x:auto;
+    font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.55;margin:18px 0;}
+  pre .k{color:#7FD4B4;} pre .c{color:#6E8894;font-style:italic;} pre .s{color:#E0B36B;} pre .f{color:#9FC7E8;}
+
+  .tree{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px;
+    font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.75;color:#33454d;overflow-x:auto;}
+  .tree .dir{color:var(--emerald-dk);font-weight:500;}
+  .tree .cmt{color:var(--muted);}
+
+  .phase{display:grid;grid-template-columns:120px 1fr;gap:20px;padding:18px 0;border-bottom:1px solid var(--line);}
+  .phase:last-child{border-bottom:none;}
+  .phase .p-label{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--emerald-dk);font-weight:500;}
+  .phase .p-label span{display:block;color:var(--muted);font-size:12px;margin-top:3px;}
+  .phase h4{margin:0 0 6px;font-size:16px;color:var(--ink);}
+  .phase p{margin:0;font-size:14.5px;color:#33454d;}
+
+  .skip{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:20px;}
+  .skip .s-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;}
+  .skip .s-card b{color:var(--ink);font-size:14.5px;}
+  .skip .s-card p{margin:4px 0 0;font-size:13.5px;color:var(--muted);}
+
+  footer{background:var(--ink-2);color:#9FB4BF;padding:38px 0;font-size:13px;}
+  footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;}
+  footer b{color:#C6D6DF;}
+
+  @media(max-width:720px){
+    .skip{grid-template-columns:1fr;}
+    .phase{grid-template-columns:1fr;gap:6px;}
+    .dec{grid-template-columns:40px 1fr;gap:12px;}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Personal Project · Build Plan v1</p>
+    <h1>StockScore — <span class="green">one process,<br>one file, no ceremony.</span></h1>
+    <p class="lede">The same idea as the product-scale design — agents fetch, code computes, an LLM reasons, you get a scored report — but compressed to what one person can build in a weekend and actually maintain. Every choice below is explained, because knowing <em>why</em> is the point.</p>
+    <div class="hero-meta">
+      <span class="chip">Python · single process</span>
+      <span class="chip">SQLite · zero-ops</span>
+      <span class="chip">yfinance + NewsData</span>
+      <span class="chip">Free to run</span>
+    </div>
+  </div>
+</header>
+
+<!-- 1. WHAT CHANGED -->
+<section id="shift">
+  <div class="wrap">
+    <p class="kicker"><span class="num">01</span> The compression</p>
+    <h2>What survives, what gets cut</h2>
+    <p>The product design was built to be trustworthy for strangers at scale. A personal tool only has to be trustworthy for you — so most of the scaffolding goes, but the two ideas that make the output <em>worth reading</em> stay.</p>
+    <div class="callout">
+      <span class="tag">Keep — this is the engineering worth doing</span>
+      <p><strong>The data-plane / reasoning-plane split</strong> (code owns numbers, the LLM only arranges them) and <strong>the numeric fact-check</strong> (verify every figure the model wrote traces to fetched data). Without these you've built a confident random-number generator. They cost almost nothing to keep.</p>
+    </div>
+    <div class="callout warn">
+      <span class="tag">Cut — it was there for scale/compliance, not for you</span>
+      <p>Multi-source cross-validation, formal audit trails, Vert.x fan-out, an orchestration framework, RAG, the licensing/SEBI apparatus, pgvector. None of it earns its keep for a single-user local tool. Defer every one until a concrete need shows up.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 2. ARCHITECTURE -->
+<section id="arch">
+  <div class="wrap">
+    <p class="kicker"><span class="num">02</span> Shape</p>
+    <h2>One run, top to bottom</h2>
+    <p>A single command, <code>python run.py RELIANCE.NS</code>, fires the fetchers concurrently, drops everything into a typed evidence object backed by SQLite, computes the deterministic parts, lets the LLM read what needs judgement, scores, fact-checks, and renders a PDF. No services, no queue, no daemon — except one tiny nightly cron that only appends news.</p>
+
+    <figure class="diagram-frame">
+      <svg viewBox="0 0 900 520" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif">
+        <defs>
+          <marker id="a2" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+            <path d="M0,0 L9,4.5 L0,9 Z" fill="#14395C"/></marker>
+          <style>
+            .lab{font-size:13px;fill:#0B2942;font-weight:600;}
+            .sub{font-size:10px;fill:#5A6B72;}
+            .hd{font-size:10.5px;fill:#177E5E;font-weight:700;letter-spacing:.06em;font-family:'JetBrains Mono',monospace;}
+            .fl{stroke:#14395C;stroke-width:1.5;fill:none;marker-end:url(#a2);}
+            .det{fill:#F2F5F4;stroke:#C7D3CF;stroke-width:1.3;}
+            .llm{fill:#EEE7F5;stroke:#D8C9EA;stroke-width:1.3;}
+          </style>
+        </defs>
+
+        <rect x="330" y="16" width="240" height="46" rx="9" fill="#0B2942"/>
+        <text x="450" y="38" text-anchor="middle" class="lab" fill="#fff">run.py — orchestrator</text>
+        <text x="450" y="53" text-anchor="middle" class="sub" fill="#9FC7B7">asyncio.gather(...) · one process</text>
+
+        <text x="40" y="98" class="hd">FETCH (concurrent, I/O-bound)</text>
+        <rect x="40"  y="108" width="150" height="52" rx="8" class="det"/>
+        <text x="115" y="131" text-anchor="middle" class="lab">yfinance</text>
+        <text x="115" y="147" text-anchor="middle" class="sub">OHLCV · fundamentals</text>
+        <rect x="206" y="108" width="150" height="52" rx="8" class="det"/>
+        <text x="281" y="131" text-anchor="middle" class="lab">yfinance</text>
+        <text x="281" y="147" text-anchor="middle" class="sub">consensus · peers</text>
+        <rect x="372" y="108" width="150" height="52" rx="8" class="det"/>
+        <text x="447" y="131" text-anchor="middle" class="lab">news DB read</text>
+        <text x="447" y="147" text-anchor="middle" class="sub">SQLite, ticker+window</text>
+        <rect x="538" y="108" width="150" height="52" rx="8" class="det"/>
+        <text x="613" y="131" text-anchor="middle" class="lab">result PDFs</text>
+        <text x="613" y="147" text-anchor="middle" class="sub">last 4 quarters</text>
+
+        <text x="40" y="200" class="hd">COMPUTE &amp; REASON</text>
+        <rect x="40"  y="210" width="230" height="52" rx="8" class="det"/>
+        <text x="155" y="233" text-anchor="middle" class="lab">Deterministic (pure fns)</text>
+        <text x="155" y="249" text-anchor="middle" class="sub">technicals · ratios · peer table</text>
+        <rect x="300" y="210" width="230" height="52" rx="8" class="llm"/>
+        <text x="415" y="233" text-anchor="middle" class="lab">LLM · cheap model</text>
+        <text x="415" y="249" text-anchor="middle" class="sub">results extract · news sentiment</text>
+
+        <rect x="230" y="300" width="440" height="50" rx="9" fill="#177E5E"/>
+        <text x="450" y="323" text-anchor="middle" class="lab" fill="#fff">EvidenceStore  (pydantic → SQLite)</text>
+        <text x="450" y="339" text-anchor="middle" class="sub" fill="#CDEBE0">every field carries source + as_of</text>
+
+        <rect x="150" y="392" width="200" height="50" rx="9" fill="#0B2942"/>
+        <text x="250" y="415" text-anchor="middle" class="lab" fill="#fff">scoring.py</text>
+        <text x="250" y="431" text-anchor="middle" class="sub" fill="#9FC7B7">rubric + bounded LLM</text>
+
+        <rect x="380" y="392" width="200" height="50" rx="9" class="llm"/>
+        <text x="480" y="415" text-anchor="middle" class="lab">synthesis · strong model</text>
+        <text x="480" y="431" text-anchor="middle" class="sub">narrative over evidence</text>
+
+        <rect x="610" y="392" width="150" height="50" rx="9" fill="#14395C"/>
+        <text x="685" y="415" text-anchor="middle" class="lab" fill="#fff">fact-check</text>
+        <text x="685" y="431" text-anchor="middle" class="sub" fill="#9FC7B7">numbers → evidence</text>
+
+        <rect x="330" y="470" width="240" height="42" rx="9" fill="#0F5C44"/>
+        <text x="450" y="496" text-anchor="middle" class="lab" fill="#fff">report.py → PDF (5yr chart)</text>
+
+        <!-- flows -->
+        <path class="fl" d="M400,62 C260,78 150,88 115,106"/>
+        <path class="fl" d="M430,62 C330,82 300,92 281,106"/>
+        <path class="fl" d="M470,62 C480,84 460,94 447,106"/>
+        <path class="fl" d="M500,62 C600,80 620,92 613,106"/>
+        <path class="fl" d="M180,160 C170,185 160,196 155,208"/>
+        <path class="fl" d="M470,160 C440,185 425,196 415,208"/>
+        <path class="fl" d="M155,262 C160,290 260,300 330,308"/>
+        <path class="fl" d="M415,262 C430,290 480,300 500,308"/>
+        <path class="fl" d="M380,350 C320,372 290,382 265,390"/>
+        <path class="fl" d="M470,350 L478,390"/>
+        <path class="fl" d="M560,350 C620,372 660,382 682,390"/>
+        <path class="fl" d="M250,442 C300,462 360,470 400,470"/>
+        <path class="fl" d="M480,442 L462,470"/>
+        <path class="fl" d="M685,442 C640,462 580,470 540,470"/>
+      </svg>
+      <figcaption>Everything inside one Python process. The only always-on piece is a nightly news-ingest cron (not shown) that just appends rows.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- 3. LAYOUT -->
+<section id="layout">
+  <div class="wrap">
+    <p class="kicker"><span class="num">03</span> Project layout</p>
+    <h2>Small, flat, honest naming</h2>
+    <p>An "agent" here is a module with one function. Don't dress it up. The tree stays flat enough to hold in your head.</p>
+    <div class="tree">
+<span class="dir">stockscore/</span>
+├── run.py            <span class="cmt"># orchestrator: gather → evidence → score → report</span>
+├── config.py         <span class="cmt"># tickers, keys, model names, rubric weights</span>
+├── db.py             <span class="cmt"># SQLite schema + tiny get/put helpers</span>
+├── evidence.py       <span class="cmt"># the EvidenceStore pydantic model (the seam)</span>
+├── <span class="dir">sources/</span>          <span class="cmt"># raw fetchers — talk to the outside world</span>
+│   ├── market.py     <span class="cmt"># yfinance: OHLCV, fundamentals, consensus, peers</span>
+│   ├── news.py       <span class="cmt"># NewsData.io fetch + store</span>
+│   └── filings.py    <span class="cmt"># load last-4Q result PDFs (manual drop → auto later)</span>
+├── <span class="dir">compute/</span>          <span class="cmt"># deterministic — pure functions, no I/O, no LLM</span>
+│   ├── technicals.py
+│   ├── ratios.py
+│   └── peers.py
+├── <span class="dir">reason/</span>           <span class="cmt"># LLM-touching — each returns validated pydantic</span>
+│   ├── results.py    <span class="cmt"># PDF → structured quarter schema</span>
+│   ├── news.py       <span class="cmt"># stored articles → sentiment + themes</span>
+│   └── synthesis.py  <span class="cmt"># evidence → narrative</span>
+├── scoring.py        <span class="cmt"># rubric → 1–10 + confidence</span>
+├── guardrails.py     <span class="cmt"># numeric fact-check + schema validation</span>
+├── report.py         <span class="cmt"># evidence → HTML → PDF (matplotlib chart)</span>
+└── <span class="dir">jobs/</span>
+    └── ingest_news.py <span class="cmt"># the one cron: append today's news</span>
+    </div>
+  </div>
+</section>
+
+<!-- 4. DESIGN CHOICES -->
+<section id="choices">
+  <div class="wrap">
+    <p class="kicker"><span class="num">04</span> The reasoning</p>
+    <h2>Every design choice, and why</h2>
+    <p class="muted">Decision · why it's right here · what you're trading away. This is the section to argue with.</p>
+
+    <div class="decisions">
+      <div class="dec"><div class="d-num">C1</div><div>
+        <h4>Python, not your native Java</h4>
+        <p class="why">The entire ecosystem you need — <code>yfinance</code>, <code>pandas</code>, <code>pdfplumber</code>, the model SDK — lives in Python. For a solo project, iteration speed beats compile-time safety, and there's no team to onboard.</p>
+        <p class="tradeoff"><b>Trade:</b> you give up the type system and JVM tooling you're fastest in. Buy some of it back with type hints + pydantic. If the deterministic core ever hardens, that part could move to Java — but not v1.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C2</div><div>
+        <h4>One process, <code>asyncio.gather</code> — no framework</h4>
+        <p class="why">The fetchers are independent, I/O-bound network calls: the textbook case for async concurrency. <code>gather</code> runs them in parallel in ~10 lines. LangGraph / Celery / Airflow solve coordination problems you don't have with six calls in one process.</p>
+        <p class="tradeoff"><b>Trade:</b> no built-in retries/observability. Fine — wrap each fetcher in a small try/except that degrades that one dimension instead of failing the run. <code>yfinance</code> is sync, so call it via <code>asyncio.to_thread</code>.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C3</div><div>
+        <h4>SQLite as store <em>and</em> cache</h4>
+        <p class="why">Single user, single machine, mostly reads: SQLite is a file, not a server. Zero ops, trivial backup (copy the file), fast enough for millions of news rows. It's both your durable news store and your fetch cache.</p>
+        <p class="tradeoff"><b>Trade:</b> no pgvector, weak concurrent writes. Neither matters — you decided against RAG for v1, and there's one writer. Migrate to Postgres only if it outgrows one machine.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C4</div><div>
+        <h4>The EvidenceStore is the one seam</h4>
+        <p class="why">A single typed object every module writes into and the scorer/report read from. It decouples fetch from reason from render, makes the pipeline testable (snapshot one evidence object, replay scoring offline, no network), and it's where you enforce that every datum carries provenance.</p>
+        <p class="tradeoff"><b>Trade:</b> a bit of upfront schema design. Worth it — this object is the backbone; get it right and everything else is swappable around it.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C5</div><div>
+        <h4>Deterministic plane = pure functions</h4>
+        <p class="why"><code>compute/</code> takes fetched data in, returns numbers out — no I/O, no model, no hidden state. That makes technicals and ratios trivially unit-testable, reproducible, and <em>impossible to hallucinate</em>. RSI is a formula, not a question for an LLM.</p>
+        <p class="tradeoff"><b>Trade:</b> none worth mentioning. This is the free lunch of the whole design.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C6</div><div>
+        <h4><code>yfinance</code> as the deterministic workhorse</h4>
+        <p class="why">One library gives you adjusted 5yr OHLCV, financial statements, analyst recommendations, price targets, earnings dates, and sector/industry — for <code>.NS</code>/<code>.BO</code> tickers, free, no key. At personal scale its ToS/reliability caveats are acceptable, and it collapses four "sources" into one import.</p>
+        <p class="tradeoff"><b>Trade:</b> it's unofficial and breaks occasionally; Indian analyst-target coverage via Yahoo is patchy. Isolate it behind <code>sources/market.py</code> so a break is a one-file fix, and let consensus degrade gracefully when absent.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C7</div><div>
+        <h4>Pydantic contract on every LLM output</h4>
+        <p class="why">Ask the model for JSON, parse it into a pydantic model, and a malformed or half-hallucinated response fails loudly at the boundary instead of poisoning the report. You also get typed, autocompleted access downstream.</p>
+        <p class="tradeoff"><b>Trade:</b> occasional re-prompt on validation failure. Cheap. Use the SDK's structured-output / tool-use mode to make valid JSON the default.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C8</div><div>
+        <h4>Two models: cheap to extract, strong to synthesize</h4>
+        <p class="why">Reading a PDF into a fixed schema and scoring sentiment is mechanical — a Haiku-class model nails it cheaply. Only the final narrative needs real reasoning, so that's the one place you spend on a stronger model. This is your entire cost-control strategy.</p>
+        <p class="tradeoff"><b>Trade:</b> two model configs instead of one. Negligible. Keeps a personal project effectively free to run.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C9</div><div>
+        <h4>Fetch-once cache keyed by <code>(ticker, date)</code></h4>
+        <p class="why">Price history is backfilled once and appended daily; everything else for a given ticker+day is cached in SQLite. Re-running a report doesn't re-hit APIs — which keeps you under free-tier limits and makes runs idempotent and fast.</p>
+        <p class="tradeoff"><b>Trade:</b> you must think about cache invalidation (a stale day). Keep it dumb: key includes the date, so "today" always misses until first fetch, then hits.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C10</div><div>
+        <h4>Deterministic scoring, LLM bounded to ±1</h4>
+        <p class="why">The 1–10 comes from a weighted rubric over real numbers in <code>scoring.py</code> — fully auditable and reproducible. The model may nudge it one band with a written reason, never invent it. A reader can always see which dimension moved the score.</p>
+        <p class="tradeoff"><b>Trade:</b> the rubric weights are your opinion, hard-coded. That's honest — surface them in the report so "why 7" is always answerable.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C11</div><div>
+        <h4>Numeric fact-check — the one guardrail kept</h4>
+        <p class="why">After synthesis, pull every number out of the prose and confirm each exists in the EvidenceStore within tolerance; flag or strip the rest. This is the single check that stops you half-trusting a confident, wrong figure in your own report.</p>
+        <p class="tradeoff"><b>Trade:</b> a little regex/parse work and the odd false flag on rounding. Set a tolerance and move on.</p>
+      </div></div>
+
+      <div class="dec"><div class="d-num">C12</div><div>
+        <h4>HTML → PDF, chart as an embedded PNG</h4>
+        <p class="why">Render the report as HTML (easy to template), draw the 5yr chart with <code>matplotlib</code> into a PNG, embed it, and convert with <code>WeasyPrint</code>. Same toolchain as your other deliverables, no headless-browser dependency to babysit.</p>
+        <p class="tradeoff"><b>Trade:</b> static chart, not interactive. Correct for a PDF. Want interactivity later? Swap to a Playwright + JS-charting render path behind the same <code>report.py</code> interface.</p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. DATA SOURCES -->
+<section id="sources">
+  <div class="wrap">
+    <p class="kicker"><span class="num">05</span> Sources at personal scale</p>
+    <h2>Almost everything is two dependencies</h2>
+    <p>Strip the commercial constraints and it collapses to <strong>yfinance for the numbers, NewsData.io for news, an LLM for judgement.</strong> That's the whole external surface.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Need</th><th>Source (v1)</th><th>Cost</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td><b>5yr OHLCV (adjusted)</b></td><td class="mono">yfinance</td><td class="yes">Free</td><td>One call, split/bonus-adjusted. Optional bhavcopy backfill if you want owned/official later.</td></tr>
+          <tr><td><b>Fundamentals</b></td><td class="mono">yfinance</td><td class="yes">Free</td><td>Statements + <code>info</code>. FMP free key as a fallback for gaps.</td></tr>
+          <tr><td><b>Technicals</b></td><td class="mono">computed</td><td class="yes">Free</td><td>pandas-ta / hand-rolled over the OHLCV. No source needed.</td></tr>
+          <tr><td><b>Analyst consensus</b></td><td class="mono">yfinance</td><td class="yes">Free</td><td>Recommendations + price targets (Yahoo-sourced). India coverage is patchy — degrade gracefully.</td></tr>
+          <tr><td><b>Peers</b></td><td class="mono">yfinance <span class="part">+ your list</span></td><td class="yes">Free</td><td>Sector/industry from <code>info</code>; a small hand-curated peer list beats fighting a classifier.</td></tr>
+          <tr><td><b>Quarterly results</b></td><td class="mono">yfinance <span class="part">+ PDFs</span></td><td class="yes">Free</td><td>Numbers from yfinance quarterly financials; drop the 4 result PDFs in a folder for the LLM to read narrative. Automate BSE fetch later.</td></tr>
+          <tr><td><b>News (daily store)</b></td><td class="mono">NewsData.io</td><td class="yes">Free</td><td>200 credits/day, <code>country=in</code> + <code>category=business</code>. Headline+description only on free — enough for sentiment.</td></tr>
+          <tr><td><b>LLM</b></td><td class="mono">cheap + strong</td><td class="part">Tokens</td><td>Your only real running cost. Haiku-class to extract, stronger model to synthesize.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <span class="tag">The one genuinely fiddly bit</span>
+      <p>Programmatically fetching Indian result PDFs from BSE/NSE is the hardest part of this whole build. Don't let it block you: for v1, drop the four PDFs into a folder by hand and have <code>filings.py</code> read them. You'll still get the LLM narrative on results; automate the download once everything else works.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 6. CODE SKETCHES -->
+<section id="code">
+  <div class="wrap">
+    <p class="kicker"><span class="num">06</span> The load-bearing pieces</p>
+    <h2>Four sketches worth seeing early</h2>
+
+    <h3>The evidence store — your backbone object</h3>
+    <pre><span class="k">class</span> <span class="f">Provenance</span>(BaseModel):
+    source: str; as_of: date; fetched_at: datetime
+
+<span class="k">class</span> <span class="f">Datum</span>(BaseModel):          <span class="c"># every number is wrapped like this</span>
+    value: float
+    prov: Provenance
+
+<span class="k">class</span> <span class="f">EvidenceStore</span>(BaseModel):
+    ticker: str
+    price: PriceBlock             <span class="c"># 5yr series + latest, each with prov</span>
+    fundamentals: dict[str, Datum]
+    technicals: dict[str, Datum]  <span class="c"># derived, prov.source = "computed"</span>
+    quarters: list[QuarterFacts]  <span class="c"># last 4, from PDFs</span>
+    consensus: ConsensusBlock | <span class="k">None</span>
+    peers: list[PeerRow]
+    news: list[NewsItem]
+    coverage: dict[str, bool]     <span class="c"># which dimensions we actually got</span></pre>
+
+    <h3>The orchestrator — concurrency without a framework</h3>
+    <pre><span class="k">async def</span> <span class="f">build_evidence</span>(ticker: str) -> EvidenceStore:
+    market, news, pdfs = <span class="k">await</span> asyncio.gather(
+        asyncio.to_thread(sources.market.fetch, ticker),  <span class="c"># yfinance is sync</span>
+        asyncio.to_thread(sources.news.read, ticker, window=<span class="s">30</span>),
+        asyncio.to_thread(sources.filings.load, ticker),
+        return_exceptions=<span class="k">True</span>,        <span class="c"># one failure degrades, doesn't crash</span>
+    )
+    ev = assemble(ticker, market, news, pdfs)     <span class="c"># + coverage flags</span>
+    ev.technicals   = compute.technicals.all(ev.price)   <span class="c"># pure</span>
+    ev.quarters     = reason.results.extract(pdfs)        <span class="c"># cheap LLM</span>
+    ev.news_summary = reason.news.summarize(ev.news)      <span class="c"># cheap LLM</span>
+    <span class="k">return</span> ev</pre>
+
+    <h3>Scoring — deterministic base, bounded nudge</h3>
+    <pre><span class="k">def</span> <span class="f">score</span>(ev: EvidenceStore) -> Score:
+    subs = {dim: rule(ev) <span class="k">for</span> dim, rule <span class="k">in</span> RUBRIC.items()}  <span class="c"># 0–100 each</span>
+    base = sum(subs[d] * WEIGHTS[d] <span class="k">for</span> d <span class="k">in</span> subs) / <span class="s">100</span>
+    band = to_band(base)                                     <span class="c"># → 1–10</span>
+    adj  = reason.synthesis.adjust(ev, band)                 <span class="c"># LLM, clamped ±1</span>
+    conf = coverage_confidence(ev.coverage)                  <span class="c"># fewer dims → lower</span>
+    <span class="k">return</span> Score(band=clamp(band + adj, <span class="s">1</span>, <span class="s">10</span>), subs=subs, confidence=conf)</pre>
+
+    <h3>The fact-check — the guardrail that saves you from yourself</h3>
+    <pre><span class="k">def</span> <span class="f">verify_numbers</span>(prose: str, ev: EvidenceStore, tol=<span class="s">0.01</span>) -> list[str]:
+    known = collect_all_values(ev)              <span class="c"># every Datum.value in the store</span>
+    flagged = []
+    <span class="k">for</span> n <span class="k">in</span> extract_numbers(prose):
+        <span class="k">if not</span> any(abs(n - k) <= abs(k) * tol <span class="k">for</span> k <span class="k">in</span> known):
+            flagged.append(n)                   <span class="c"># number with no source → flag</span>
+    <span class="k">return</span> flagged   <span class="c"># non-empty ⇒ block/annotate the report, don't ship silently</span></pre>
+  </div>
+</section>
+
+<!-- 7. BUILD ORDER -->
+<section id="build">
+  <div class="wrap">
+    <p class="kicker"><span class="num">07</span> Build order</p>
+    <h2>A weekend-shaped path</h2>
+    <div class="phase"><div class="p-label">Step 1<span>~2 hrs</span></div>
+      <div><h4>Skeleton + evidence store + SQLite</h4>
+      <p>Define <code>EvidenceStore</code>, the DB schema, and <code>config.py</code>. Nothing runs yet, but the seam exists — build everything else against it.</p></div></div>
+    <div class="phase"><div class="p-label">Step 2<span>half day</span></div>
+      <div><h4>Deterministic slice, end to end</h4>
+      <p>yfinance fetch → technicals + ratios + peers → a numbers-only PDF report with the 5yr chart. This alone is already useful and completely trustworthy. Ship this first.</p></div></div>
+    <div class="phase"><div class="p-label">Step 3<span>evening</span></div>
+      <div><h4>News ingest cron + read path</h4>
+      <p><code>jobs/ingest_news.py</code> appends daily; <code>sources/news.py</code> reads a window. Start the corpus compounding immediately, even before the news agent exists.</p></div></div>
+    <div class="phase"><div class="p-label">Step 4<span>half day</span></div>
+      <div><h4>LLM agents + pydantic contracts</h4>
+      <p>Results extractor (manual PDFs), news sentiment, synthesis — each returning a validated model. Wire the two-model split here.</p></div></div>
+    <div class="phase"><div class="p-label">Step 5<span>evening</span></div>
+      <div><h4>Scoring + fact-check + polish</h4>
+      <p>The rubric, the ±1 nudge, the numeric fact-check, and the final three-section report layout. Now every number on the page is earned.</p></div></div>
+  </div>
+</section>
+
+<!-- 8. WHAT TO SKIP -->
+<section id="skip">
+  <div class="wrap">
+    <p class="kicker"><span class="num">08</span> Deliberately not building</p>
+    <h2>Permission to skip these</h2>
+    <p class="muted">Each of these was right for a product and wrong for you today. Add only when a real need appears.</p>
+    <div class="skip">
+      <div class="s-card"><b>RAG / vector store</b><p>A SQL <code>WHERE</code> already scopes news per ticker+window. Add semantic retrieval only if you build an open-ended "ask" feature.</p></div>
+      <div class="s-card"><b>Cross-source validation</b><p>Meant to catch vendor disagreement at scale. One source (yfinance) — nothing to reconcile.</p></div>
+      <div class="s-card"><b>Orchestration framework</b><p><code>asyncio.gather</code> is the orchestrator. Six calls don't need a DAG engine.</p></div>
+      <div class="s-card"><b>Audit-trail infra</b><p>Log to a file if you're curious. No compliance requirement to satisfy.</p></div>
+      <div class="s-card"><b>Postgres / pgvector</b><p>SQLite until it hurts — and for a single user it won't.</p></div>
+      <div class="s-card"><b>Licensing / disclaimer apparatus</b><p>Personal, non-redistributed use. Keep a one-line "not advice" note for your own sanity and move on.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div><b>StockScore · Personal Build Plan</b><br>Compressed from the product-scale design</div>
+    <div>Start with Step 2 — a trustworthy numbers-only report — before touching an LLM.<br><b>Personal use · not investment advice.</b></div>
+  </div>
+</footer>
+
+</body>
+</html>

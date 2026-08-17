@@ -1,0 +1,44 @@
+# The single tunable surface (doc 5 §03).
+#
+# WEEK 1 SCOPE: only `freshness_days` is load-bearing right now, because the
+# week-1 report already has sections and doc 5 §02 says a section is NEVER
+# empty — it renders fresh / stale-with-age-badge / explicit no-data. That
+# classification is `now - as_of` against a threshold, so the thresholds have
+# to live somewhere tunable from day one.
+#
+# `weights`, `staleness_decay` and `overrides` are parsed and validated but
+# UNUSED until build-plan Step 5 (scoring). They are here so the file shape
+# never changes, only the code that reads it.
+
+profiles:
+  equity:
+    weights: # validated: must sum to 100
+      fundamentals: 20
+      results: 16
+      valuation: 16
+      technicals: 11
+      consensus: 11
+      peers: 9
+      news: 7
+      ownership_flows: 10
+
+    freshness_days: # max age (days) before a section is "stale"
+      price: 5 # ~1 trading week; weekends/holidays must not flip it to stale
+      technicals: 5 # derived from price, so same budget
+      fundamentals: 120
+      consensus: 45
+      peers: 120
+      news: 30
+      shp: 100
+      block_deals: 90
+      results: 120
+
+    staleness_decay: 0.5 # stale sections count at 50% weight (Step 5)
+
+    overrides: # red-flag layer, applied OUTSIDE the weighted sum (Step 5)
+      promoter_pledge_spike: { trigger_delta_pp: 5, action: cap, ceiling: 4 }
+      promoter_exit: { trigger_delta_pp: -2, action: penalty, points: -1.5 }
+
+  commodity:
+    weights: { technicals: 45, news: 30, macro: 25 }
+    freshness_days: { price: 5, technicals: 5, news: 14, macro: 30 }

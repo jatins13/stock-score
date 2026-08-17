@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StockScore — Design Docs Index</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{--ink:#0B2942;--ink-2:#071E30;--navy:#14395C;--emerald:#177E5E;--emerald-dk:#0F5C44;
+    --paper:#FBFAF7;--panel:#F2F5F4;--line:#DBE4E1;--muted:#5A6B72;}
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:820px;margin:0 auto;padding:0 28px;}
+  header{background:linear-gradient(160deg,var(--ink-2),var(--ink) 60%,var(--navy));color:#EAF1F5;padding:56px 0 44px;}
+  .eyebrow{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:#7FD4B4;margin:0 0 14px;}
+  h1{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(30px,5vw,44px);line-height:1.08;margin:0 0 14px;}
+  h1 .green{color:#7FD4B4;font-style:italic;}
+  .lede{color:#C6D6DF;font-size:17px;max-width:640px;margin:0;}
+  main{padding:44px 0 60px;}
+  a.card{display:block;text-decoration:none;color:inherit;background:#fff;border:1px solid var(--line);
+    border-radius:12px;padding:20px 22px;margin-bottom:14px;transition:border-color .15s,transform .15s;}
+  a.card:hover{border-color:var(--emerald);transform:translateY(-1px);}
+  .card .n{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--emerald);font-weight:500;}
+  .card h3{font-family:'Fraunces',serif;font-size:20px;margin:4px 0 6px;color:var(--ink);}
+  .card p{margin:0;font-size:14.5px;color:#33454d;}
+  .note{color:var(--muted);font-size:13.5px;margin-top:24px;}
+  footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:13px;}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <p class="eyebrow">StockScore · Design Library</p>
+  <h1>Multi-agent stock analysis —<br><span class="green">the full design arc.</span></h1>
+  <p class="lede">Five documents, in reading order. Each builds on the last, from a product-scale blueprint down to a tunable personal build and out to multiple asset classes.</p>
+</div></header>
+<main><div class="wrap">
+  <a class="card" href="1_Product_Design_and_Guardrails.html">
+    <span class="n">01 · Blueprint</span><h3>Product Design &amp; Guardrails</h3>
+    <p>The eight-agent workflow, data-plane / reasoning-plane split, official data sources, the 1–10 rubric, and the full anti-hallucination guardrail set.</p></a>
+  <a class="card" href="2_Personal_Build_Plan.html">
+    <span class="n">02 · Build</span><h3>Personal Build Plan (from scratch)</h3>
+    <p>The compressed single-process version with twelve design decisions explained — Python, SQLite→Postgres, yfinance, and the pieces worth keeping.</p></a>
+  <a class="card" href="3_Scaling_the_Stack.html">
+    <span class="n">03 · Scale</span><h3>Scaling the Stack (personal → product)</h3>
+    <p>The evolutionary path: one irreversible choice (Postgres), the queue/worker boundary, and the three seams that prevent a rewrite.</p></a>
+  <a class="card" href="4_Multi_Asset_Model_and_Dispatch.html">
+    <span class="n">04 · Extend</span><h3>Multi-Asset Model &amp; Dispatch</h3>
+    <p>Instrument model with <code>asset_class</code> + <code>underlying_id</code>, analyzer dispatch, and how F&amp;O composes the equity engine. US &amp; commodities for free.</p></a>
+  <a class="card" href="5_Scoring_Config_and_Freshness.html">
+    <span class="n">05 · Tune</span><h3>Scoring Config &amp; Freshness</h3>
+    <p>The Ownership &amp; Flows agent, always-populated report sections (fresh / stale / no-data), and one tunable <code>scoring.yaml</code> with red-flag overrides.</p></a>
+  <a class="card" href="6_Learning_Plan_AI_and_Python.html">
+    <span class="n">06 · Learn</span><h3>Learning Plan — AI &amp; Python</h3>
+    <p>Depth-calibrated roadmap for a backend engineer: what to master (context, structure, evaluation), what to skip (model internals), and Python as a dialect.</p></a>
+  <p class="note">Reading order is also change order — later docs supersede specific parts of earlier ones where noted (e.g. #05 replaces the hard-coded weights from #02, and #04's <code>EquityAnalyzer</code> now carries the Ownership &amp; Flows agent).</p>
+</div></main>
+<footer><div class="wrap">StockScore design library · informational only, not investment advice.</div></footer>
+</body>
+</html>

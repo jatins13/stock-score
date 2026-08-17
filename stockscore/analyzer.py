@@ -1,0 +1,298 @@
+"""Analyzer dispatch — doc 4 §02, §06.
+
+The multi-asset down-payment, built today with exactly one child class. That is
+not premature abstraction: doc 4 §06 lists "write v1 as `EquityAnalyzer`, not
+'the analyzer'" under *do now, cheap, hard to retrofit*, because the alternative
+is unpicking `if asset_class == ...` branches out of a shared spine later.
+
+The rule that keeps it clean: **never put asset-class-specific logic above the
+analyzer.** The moment the spine knows which class it is serving, the boundary
+has leaked.
+"""
+
+import asyncio
+from abc import ABC, abstractmethod
+from datetime import date
+from typing import Any
+
+from pydantic import BaseModel
+
+from stockscore import db, report
+from stockscore.compute import peers as peers_mod
+from stockscore.compute import ratios as ratios_mod
+from stockscore.compute import technicals as tech_mod
+from stockscore.config import Settings, profile_for, settings
+from stockscore.coverage import classify, confidence, fill_coverage
+from stockscore.evidence import (
+    ConsensusBlock,
+    Datum,
+    EvidenceStore,
+    PriceBar,
+    PriceBlock,
+    Provenance,
+    SectionStatus,
+)
+from stockscore.instrument import AssetClass, Instrument
+from stockscore.sources import make_market_source
+from stockscore.sources.base import MarketSnapshot, MarketSource
+from stockscore.sources.market import bars_to_frame, frame_to_bars
+
+
+class AnalysisResult(BaseModel):
+    """What one run produces. Verdict stays `None` until build-plan Step 5 —
+    and it is a typed slot, not a score column (doc 4 §05)."""
+
+    instrument: Instrument
+    run_date: date
+    confidence: float
+    verdict: dict[str, Any] | None = None
+    report_path: str | None = None
+    #: dimensions that failed or fell back. A cache hit is NOT one of these —
+    #: serving today's stored run is the system working as designed.
+    degraded: list[str] = []
+    from_cache: bool = False
+
+
+class BaseAnalyzer(ABC):
+    """The shared spine. Subclasses override only which agents run and what
+    verdict comes out."""
+
+    def __init__(self, market: MarketSource | None = None, cfg: Settings | None = None) -> None:
+        self.cfg = cfg or settings()
+        #: default adapter comes from Settings.market_source ("yfinance" | "kite")
+        self.market = market or make_market_source(self.cfg)
+
+    # -- the template method -----------------------------------------------
+
+    def run(self, inst: Instrument, *, force: bool = False) -> AnalysisResult:
+        """SHARED. This is the `run_analysis` boundary from doc 3 S3: it touches
+        no HTTP and no queue internals, so the day it becomes a worker task the
+        transition costs nothing."""
+        instrument_id = db.upsert_instrument(inst)
+        inst = inst.model_copy(update={"id": instrument_id})
+        today = date.today()
+
+        if not force and (existing := db.find_run(instrument_id, today)) is not None:
+            # doc 3 §04 — UNIQUE(instrument_id, trading_date) as idempotency
+            # guard: two requests for the same stock on the same day do not
+            # launch two fan-outs.
+            return AnalysisResult(
+                instrument=inst,
+                run_date=today,
+                confidence=existing["confidence"] or 0.0,
+                verdict=existing["verdict"],
+                report_path=existing["artifact_path"],
+                from_cache=True,
+            )
+
+        ev = asyncio.run(self.build_evidence(inst))
+        # The fetch is what learns the sector/industry/long name, so the row has
+        # to be written again now that we know them. Cheap because the upsert
+        # merges meta (`meta || EXCLUDED.meta`) rather than replacing it.
+        db.upsert_instrument(ev.instrument)
+
+        profile = profile_for(inst.asset_class)
+        fill_coverage(ev, profile)
+        conf = confidence(ev, profile)
+
+        verdict = self.verdict(ev)  # DIVERGES per class
+        path = report.save(ev, self.cfg.report_dir, confidence=conf)
+
+        db.save_run(
+            instrument_id,
+            ev.run_date,
+            ev.to_jsonb(),
+            confidence=conf,
+            verdict=verdict,
+            artifact_path=str(path),
+            status="degraded" if ev.degraded else "ok",
+        )
+        return AnalysisResult(
+            instrument=inst,
+            run_date=ev.run_date,
+            confidence=conf,
+            verdict=verdict,
+            report_path=str(path),
+            degraded=ev.degraded,
+        )
+
+    # -- what subclasses supply --------------------------------------------
+
+    @abstractmethod
+    async def build_evidence(self, inst: Instrument) -> EvidenceStore: ...
+
+    @abstractmethod
+    def verdict(self, ev: EvidenceStore) -> dict[str, Any] | None: ...
+
+
+class EquityAnalyzer(BaseAnalyzer):
+    """India and US equities. US is adapter selection by `market`, not new
+    logic (doc 4 §03)."""
+
+    async def build_evidence(self, inst: Instrument) -> EvidenceStore:
+        peer_symbols = self.cfg.peers_for(inst.symbol)
+
+        # doc 2 C2: independent, I/O-bound network calls — the textbook case for
+        # asyncio. yfinance is synchronous, so each call goes through
+        # `to_thread`; without that, `gather` would run them strictly in series.
+        # `return_exceptions=True` is the degradation contract: one dead peer
+        # must not take the run down.
+        target_task = asyncio.to_thread(
+            self.market.fetch, inst.symbol, period=self.cfg.history_period
+        )
+        # peers only need `info` for the comparison table, so a short window
+        # keeps four extra calls cheap
+        peer_tasks = [asyncio.to_thread(self.market.fetch, s, period="1mo") for s in peer_symbols]
+        results = await asyncio.gather(target_task, *peer_tasks, return_exceptions=True)
+
+        target = results[0]
+        if isinstance(target, BaseException):
+            raise RuntimeError(f"{inst.symbol}: market fetch failed outright") from target
+
+        peer_snaps: dict[str, MarketSnapshot] = {}
+        degraded: list[str] = list(target.errors)
+        for symbol, res in zip(peer_symbols, results[1:], strict=True):
+            if isinstance(res, BaseException):
+                degraded.append(f"peer {symbol}: {type(res).__name__}: {res}")
+            else:
+                peer_snaps[symbol] = res
+
+        return self._assemble(inst, target, peer_snaps, degraded)
+
+    def verdict(self, ev: EvidenceStore) -> dict[str, Any] | None:
+        """Week 1 has no verdict on purpose. The rubric is build-plan Step 5,
+        and a numbers-only report with no score is already trustworthy — which
+        is exactly why doc 2 §07 says ship this first."""
+        return None
+
+    # -- assembly ----------------------------------------------------------
+
+    def _assemble(
+        self,
+        inst: Instrument,
+        snap: MarketSnapshot,
+        peer_snaps: dict[str, MarketSnapshot],
+        degraded: list[str],
+    ) -> EvidenceStore:
+        assert inst.id is not None
+        today = date.today()
+        profile = profile_for(inst.asset_class)
+        # NOTE: pydantic COPIES the list it validates, so `ev.degraded is not
+        # degraded`. Every append past this line must target `ev.degraded` —
+        # appending to the local would silently drop the note. This is the
+        # Python equivalent of handing out a defensive copy and then writing to
+        # the original, and it is a easy one to lose an afternoon to.
+        ev = EvidenceStore(instrument=inst, run_date=today, degraded=degraded)
+
+        if snap.info:
+            inst.meta.update(
+                {k: snap.info[k] for k in ("longName", "sector", "industry") if k in snap.info}
+            )
+            if "currency" in snap.info:
+                inst.currency = str(snap.info["currency"])
+
+        # --- price: fetch -> persist -> read back -------------------------
+        # Always round-tripping through Postgres means `compute/` runs against
+        # the stored series, so the cache path is exercised on every run rather
+        # than only on the day the network is down.
+        bar_prov: Provenance | None = None
+        if snap.bars is not None and snap.as_of is not None:
+            db.upsert_bars(
+                inst.id, [PriceBar(**row) for row in frame_to_bars(snap.bars)], self.market.name
+            )
+            bar_prov = Provenance(source=self.market.name, as_of=snap.as_of)
+
+        stored = db.load_bars(inst.id)
+        if stored:
+            if bar_prov is None:
+                # live fetch failed; serve the last thing we know and let the
+                # freshness badge tell the reader how old it is
+                bar_prov = Provenance(source=f"{self.market.name} (cached)", as_of=stored[-1].date)
+                ev.degraded.append("price: live fetch failed, using stored bars")
+            ev.price = PriceBlock(bars=stored, prov=bar_prov)
+            ev.coverage["price"] = classify(bar_prov.as_of, "price", profile)
+
+        # --- technicals: pure, derived from the bars above ----------------
+        if ev.price is not None and len(ev.price.bars) >= 2:
+            frame = bars_to_frame(ev.price.bars)
+            try:
+                ev.technicals = tech_mod.all_technicals(frame)
+            except NotImplementedError:
+                ev.degraded.append("technicals: compute/technicals.py is still a stub")
+
+        # --- fundamentals -------------------------------------------------
+        if snap.info:
+            as_of = snap.as_of or today
+            try:
+                ev.fundamentals = ratios_mod.extract(snap.info, as_of, source=self.market.name)
+            except NotImplementedError:
+                ev.degraded.append("fundamentals: compute/ratios.py is still a stub")
+            if ev.fundamentals:
+                ev.coverage["fundamentals"] = classify(as_of, "fundamentals", profile)
+
+        # --- consensus ----------------------------------------------------
+        if snap.consensus:
+            prov = Provenance(source=self.market.name, as_of=snap.as_of or today)
+            count = snap.consensus.get("analyst_count")
+            ev.consensus = ConsensusBlock(
+                analyst_count=int(count) if count is not None else None,
+                target_mean=_maybe(snap.consensus.get("target_mean"), prov),
+                target_median=_maybe(snap.consensus.get("target_median"), prov),
+                recommendation_mean=_maybe(snap.consensus.get("recommendation_mean"), prov),
+            )
+            ev.coverage["consensus"] = classify(prov.as_of, "consensus", profile)
+        else:
+            ev.coverage["consensus"] = SectionStatus.missing(
+                "no analyst coverage returned for this symbol"
+            )
+
+        # --- peers --------------------------------------------------------
+        if peer_snaps and ev.fundamentals:
+            as_of = snap.as_of or today
+            peer_ratios: dict[str, dict[str, Datum]] = {}
+            names: dict[str, str] = {}
+            for symbol, peer in peer_snaps.items():
+                if not peer.info:
+                    continue
+                try:
+                    peer_ratios[symbol] = ratios_mod.extract(
+                        peer.info, peer.as_of or as_of, source=self.market.name
+                    )
+                except NotImplementedError:
+                    break
+                if "longName" in peer.info:
+                    names[symbol] = str(peer.info["longName"])
+            if peer_ratios:
+                try:
+                    ev.peers = peers_mod.build_table(
+                        inst.symbol, ev.fundamentals, peer_ratios, names=names
+                    )
+                    ev.coverage["peers"] = classify(as_of, "peers", profile)
+                except NotImplementedError:
+                    ev.degraded.append("peers: compute/peers.py is still a stub")
+
+        return ev
+
+
+def _maybe(value: Any, prov: Provenance) -> Datum | None:
+    return Datum.of(float(value), prov) if value is not None else None
+
+
+#: doc 4 §02 — dispatch by class. One entry today; adding CommodityAnalyzer
+#: later is a new row here and a new file, never an edit to the spine.
+ANALYZERS: dict[AssetClass, type[BaseAnalyzer]] = {
+    AssetClass.EQUITY: EquityAnalyzer,
+}
+
+
+def run_analysis(inst: Instrument, *, force: bool = False) -> AnalysisResult:
+    """THE boundary (doc 3 S3, doc 4 §02).
+
+    Inline in v1, a queued worker task at product scale — and the transition
+    costs nothing precisely because this signature never mentions HTTP.
+    """
+    try:
+        analyzer_cls = ANALYZERS[inst.asset_class]
+    except KeyError:
+        raise NotImplementedError(f"no analyzer for asset_class={inst.asset_class}") from None
+    return analyzer_cls().run(inst, force=force)

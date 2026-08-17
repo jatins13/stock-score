@@ -1,0 +1,22 @@
+# doc 3 §01 — the one irreversible choice, made now.
+# `docker compose up -d` and the dead-end is gone.
+services:
+  db:
+    image: postgres:17
+    container_name: stockscore-db
+    environment:
+      POSTGRES_DB: stockscore
+      POSTGRES_USER: stockscore
+      POSTGRES_PASSWORD: stockscore
+    ports:
+      - "5433:5432" # 5433 on the host so it never fights a local Postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stockscore -d stockscore"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
