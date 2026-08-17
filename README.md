@@ -15,7 +15,7 @@ docker compose up -d                                  # Postgres on :5433
 cp .env.example .env                                  # optional: add API keys
 ./venv/bin/python -m stockscore.run RELIANCE.NS       # writes out/*.html
 ./venv/bin/python -m stockscore.jobs.ingest_news      # the one cron
-./venv/bin/pytest                                     # 259 tests, ~4s, offline
+./venv/bin/pytest                                     # 285 tests, ~4s, offline
 ```
 
 Prefer a browser? `pip install -e ".[web]"` once, then:
@@ -72,7 +72,7 @@ stockscore/
 │   ├── market.py   yfinance    news.py   NewsData.io + an offline corpus
 │   └── kite.py     official Indian feed, same seam
 ├── compute/        pure functions. No I/O, no model, no hidden state.
-│   └── technicals.py · ratios.py · peers.py
+│   └── technicals.py · ratios.py · peers.py · candles.py
 ├── reason/         every module that touches an LLM, and only these
 │   ├── base.py     Reasoner protocol; anthropic + offline adapters, two tiers
 │   ├── results.py  results PDFs → typed quarters (cheap model)
@@ -80,7 +80,8 @@ stockscore/
 │   └── synthesis.py evidence → cited narrative (strong model)
 ├── scoring.py      the rubric: 1–10 + a bounded ±1 nudge
 ├── guardrails.py   the numeric fact-check
-├── report.py       one self-contained HTML file, chart embedded as base64
+├── report.py       one self-contained HTML file; selectable range and candle
+│                   period, with the static PNG left in for the no-JS path
 └── jobs/
     └── ingest_news.py  the only always-on piece. Append-only.
 ```

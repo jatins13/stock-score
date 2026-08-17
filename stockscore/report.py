@@ -17,6 +17,7 @@ embedded base64 PNG, so it is one file you can mail to yourself.
 
 import base64
 import io
+import json
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -26,6 +27,7 @@ import matplotlib
 matplotlib.use("Agg")  # headless: no GUI backend on a server or in a cron
 import matplotlib.pyplot as plt
 
+from stockscore.compute import candles
 from stockscore.evidence import (
     DIMENSIONS,
     EvidenceStore,
@@ -104,6 +106,18 @@ ul.claims li { margin-bottom: 7px; }
 .sent.positive { color: var(--fresh); }
 .sent.negative { color: #cf222e; }
 .sent.neutral { color: var(--missing); }
+.chart { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px 4px; }
+.controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 8px; }
+.controls .set { display: flex; gap: 4px; }
+.controls .lbl { font-size: 11px; color: #656d76; text-transform: uppercase; }
+.controls button { font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
+                   border: 1px solid var(--line); background: #fff; border-radius: 5px;
+                   color: #656d76; }
+.controls button[aria-pressed="true"] { background: #0969da; border-color: #0969da; color: #fff; }
+.readout { font-size: 12px; color: #656d76; font-variant-numeric: tabular-nums;
+           min-height: 18px; margin-left: auto; }
+.readout b { color: #1f2328; font-weight: 600; }
+canvas { width: 100%; height: 380px; display: block; }
 """
 
 
@@ -142,6 +156,258 @@ def price_chart_png(ev: EvidenceStore) -> str | None:
     fig.savefig(buf, format="png", dpi=130)
     plt.close(fig)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+#: Lookback windows the reader can select, longest last. Each is offered only if
+#: the stored series can actually fill it — a button that yields an empty chart
+#: is the interactive version of a blank section (doc 5 §02).
+_RANGES: list[tuple[str, int]] = [
+    ("1M", 30),
+    ("3M", 91),
+    ("6M", 182),
+    ("1Y", 365),
+    ("3Y", 1095),
+    ("5Y", 1825),
+]
+
+_PERIODS: list[tuple[str, str]] = [("1d", "Day"), ("1w", "Week"), ("1mo", "Month")]
+
+
+def chart_data(ev: EvidenceStore) -> dict[str, object]:
+    """Everything the interactive chart needs, ready for `json.dumps`.
+
+    All three candle periods are embedded rather than one, because the switch
+    has to work on a file with no server behind it. That costs less than it
+    sounds: the three series together are smaller than the fallback PNG, since
+    weekly and monthly are ~20% and ~5% of daily's length.
+
+    The aggregation itself is `compute.candles.resample` — this module does no
+    arithmetic (doc 3 S2), and "which day does a weekly candle belong to" is
+    exactly the kind of question that deserves a test rather than a comment.
+    """
+    assert ev.price is not None
+    bars = ev.price.bars
+    span = (bars[-1].date - bars[0].date).days
+
+    return {
+        "series": {
+            period: [
+                [
+                    b.date.isoformat(),
+                    round(b.open, 2),
+                    round(b.high, 2),
+                    round(b.low, 2),
+                    round(b.close, 2),
+                    round(b.volume),
+                ]
+                for b in candles.resample(bars, period)  # type: ignore[arg-type]
+            ]
+            for period, _ in _PERIODS
+        },
+        # Max is always offered; a fixed window only if the history reaches it.
+        "ranges": [{"label": lbl, "days": d} for lbl, d in _RANGES if d <= span] + [
+            {"label": "Max", "days": 0}
+        ],
+        "currency": ev.instrument.currency,
+        # A year of daily candles reads well and still shows the last few weeks
+        # in detail; five years of dailies is 1250 candles in 900px.
+        "range": "1Y" if span >= 365 else "Max",
+        "period": "1d",
+    }
+
+
+def _chart_block(ev: EvidenceStore, png: str) -> str:
+    """Controls + canvas, with the static PNG left in the markup as the default.
+
+    The fallback is not belt-and-braces. WeasyPrint (the optional PDF path) does
+    not run JavaScript, and neither does a reader who has it disabled — both get
+    the PNG that is already there, because the script *removes* it rather than
+    the markup omitting it. Nothing renders blank if the script never runs.
+    """
+    payload = chart_data(ev)
+    data = json.dumps(payload, separators=(",", ":"))
+    ranges = "".join(
+        f'<button type="button" data-range="{escape(r["label"])}">{escape(r["label"])}</button>'
+        for r in payload["ranges"]  # type: ignore[union-attr]
+    )
+    periods = "".join(
+        f'<button type="button" data-period="{p}">{escape(label)}</button>' for p, label in _PERIODS
+    )
+    return f"""<div class="chart">
+<div class="controls" id="chart-controls" hidden>
+  <span class="lbl">Range</span><span class="set" id="range-set">{ranges}</span>
+  <span class="lbl">Candles</span><span class="set" id="period-set">{periods}</span>
+  <span class="readout" id="chart-readout"></span>
+</div>
+<canvas id="chart" hidden></canvas>
+<img id="chart-png" src="{png}" alt="5-year price and volume"/>
+<script id="chart-data" type="application/json">{data}</script>
+</div>"""
+
+
+#: The chart's behaviour, not its data. Everything it draws comes from the JSON
+#: block written above — it filters by date and scales to pixels, and does no
+#: arithmetic the report is not allowed to do (doc 3 S2): the candle
+#: aggregation happened in `compute/candles.py`, under test, before this ran.
+CHART_JS = """
+(function () {
+  var node = document.getElementById('chart-data');
+  var canvas = document.getElementById('chart');
+  if (!node || !canvas || !canvas.getContext) return;
+
+  // Parse BEFORE touching the DOM, and keep it that way. A malformed payload
+  // throws here, which aborts this function with the static PNG still in the
+  // page — the reader loses interactivity, not the chart. Hoisting the removal
+  // above this line would turn a bad payload into a blank section.
+  var data = JSON.parse(node.textContent);
+  var ctx = canvas.getContext('2d');
+  var controls = document.getElementById('chart-controls');
+  var readout = document.getElementById('chart-readout');
+  var png = document.getElementById('chart-png');
+  var period = data.period, range = data.range;
+  var PAD = { l: 58, r: 10, t: 8, b: 20 };
+  var UP = '#1a7f37', DOWN = '#cf222e';
+
+  // The script is running, so the interactive chart supersedes the static one.
+  // Removal happens HERE rather than the markup omitting it, so a reader with
+  // no JS — and WeasyPrint, which has none — still sees a chart.
+  if (png) png.remove();
+  canvas.hidden = false;
+  controls.hidden = false;
+
+  function num(v) { return v.toLocaleString(undefined, { maximumFractionDigits: 2 }); }
+
+  function vol(v) {
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+    if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+    if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+    return String(v);
+  }
+
+  function rows() {
+    var all = data.series[period];
+    var win = 0;
+    data.ranges.forEach(function (r) { if (r.label === range) win = r.days; });
+    if (!win || !all.length) return all;
+    var cut = Date.parse(all[all.length - 1][0]) - win * 86400000;
+    var out = all.filter(function (r) { return Date.parse(r[0]) >= cut; });
+    // A month of monthly candles is one candle. That is the truth about the
+    // selection, but a single-candle chart reads as broken, so widen to two.
+    return out.length >= 2 ? out : all.slice(-2);
+  }
+
+  function label(iso, wide) {
+    var d = new Date(iso);
+    return wide ? d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' })
+                : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  }
+
+  function draw() {
+    var r = rows();
+    var dpr = window.devicePixelRatio || 1;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!r.length) return;
+
+    var iw = w - PAD.l - PAD.r, ih = h - PAD.t - PAD.b;
+    var ph = ih * 0.74, vy = PAD.t + ph + 8, vh = ih - ph - 8;
+    var hi = -Infinity, lo = Infinity, vmax = 0;
+    r.forEach(function (b) {
+      if (b[2] > hi) hi = b[2];
+      if (b[3] < lo) lo = b[3];
+      if (b[5] > vmax) vmax = b[5];
+    });
+    var pad = (hi - lo) * 0.06 || 1;
+    hi += pad; lo -= pad;
+
+    var step = iw / r.length;
+    var bw = Math.max(1, Math.min(16, step * 0.7));
+    var x = function (i) { return PAD.l + (i + 0.5) * step; };
+    var y = function (p) { return PAD.t + (hi - p) / (hi - lo) * ph; };
+
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 1;
+    for (var g = 0; g <= 4; g++) {
+      var p = lo + (hi - lo) * g / 4, gy = Math.round(y(p)) + 0.5;
+      ctx.strokeStyle = '#eaeef2';
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, gy);
+      ctx.lineTo(PAD.l + iw, gy);
+      ctx.stroke();
+      ctx.fillStyle = '#656d76';
+      ctx.fillText(num(p), PAD.l - 6, gy);
+    }
+    ctx.fillText(vol(vmax), PAD.l - 6, vy + 6);
+
+    r.forEach(function (b, i) {
+      var up = b[4] >= b[1];
+      var cx = Math.round(x(i)) + 0.5;
+      ctx.strokeStyle = up ? UP : DOWN;
+      ctx.fillStyle = up ? UP : DOWN;
+      ctx.beginPath();
+      ctx.moveTo(cx, y(b[2]));
+      ctx.lineTo(cx, y(b[3]));
+      ctx.stroke();
+      var top = y(Math.max(b[1], b[4])), bot = y(Math.min(b[1], b[4]));
+      ctx.fillRect(cx - bw / 2, top, bw, Math.max(1, bot - top));
+      var bar = vmax ? (b[5] / vmax) * vh : 0;
+      ctx.fillStyle = up ? 'rgba(26,127,55,.35)' : 'rgba(207,34,46,.35)';
+      ctx.fillRect(cx - bw / 2, vy + vh - bar, bw, bar);
+    });
+
+    var wide = period === '1mo' || r.length > 200;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#656d76';
+    var every = Math.max(1, Math.round(r.length / 6));
+    for (var i = 0; i < r.length; i += every) {
+      ctx.fillText(label(r[i][0], wide), x(i), PAD.t + ih + 5);
+    }
+  }
+
+  function show(b) {
+    if (!b) { readout.textContent = ''; return; }
+    readout.innerHTML = b[0] + '&nbsp; O <b>' + num(b[1]) + '</b> H <b>' + num(b[2]) +
+      '</b> L <b>' + num(b[3]) + '</b> C <b>' + num(b[4]) + '</b> Vol <b>' + vol(b[5]) + '</b>';
+  }
+
+  canvas.addEventListener('mousemove', function (e) {
+    var r = rows();
+    if (!r.length) return;
+    var box = canvas.getBoundingClientRect();
+    var iw = canvas.clientWidth - PAD.l - PAD.r;
+    var i = Math.floor((e.clientX - box.left - PAD.l) / (iw / r.length));
+    show(r[Math.max(0, Math.min(r.length - 1, i))]);
+  });
+  canvas.addEventListener('mouseleave', function () { show(null); });
+
+  function mark() {
+    controls.querySelectorAll('button').forEach(function (b) {
+      var on = b.dataset.range === range || b.dataset.period === period;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  controls.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (!b) return;
+    if (b.dataset.range) range = b.dataset.range;
+    if (b.dataset.period) period = b.dataset.period;
+    mark();
+    draw();
+    show(null);
+  });
+
+  window.addEventListener('resize', draw);
+  mark();
+  draw();
+})();
+"""
 
 
 # --------------------------------------------------------------------------
@@ -367,7 +633,7 @@ def render_html(
             }
         )
     if chart:
-        price_body += f'<img src="{chart}" alt="5-year price and volume"/>'
+        price_body += _chart_block(ev, chart)
     sections.append(_section(ev, "price", price_body))
 
     sections.append(
@@ -467,6 +733,7 @@ The band comes from a weighted rubric in <code>scoring.yaml</code>; the model ma
 move it by at most one, with a stated reason.<br/>
 Generated {datetime.now().strftime("%Y-%m-%d %H:%M")} · informational only, not investment advice.
 </p>
+{f"<script>{CHART_JS}</script>" if chart else ""}
 </body></html>"""
 
 
