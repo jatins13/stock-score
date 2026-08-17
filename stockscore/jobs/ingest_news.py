@@ -112,6 +112,10 @@ class WindowPacer:
         clock=time.time,
         sleep=time.sleep,
     ) -> None:
+        #: kept as an instance attribute, not read off the class, because the
+        #: 429 recovery sleeps a full window and must sleep the CONFIGURED one —
+        #: otherwise a test injecting `window=6` would wait the real 900s.
+        self.window = window
         self.interval = window / burst
         self._clock = clock
         self._sleep = sleep
@@ -125,6 +129,16 @@ class WindowPacer:
                 self._sleep(delta)
         self._last = self._clock()
 
+    def sleep_window(self) -> None:
+        """Recovery after a 429: one whole window, plus a margin for clock skew
+        between us and the provider.
+
+        Goes through the injected `sleep` for the same reason `wait` does — a
+        recovery path that calls `time.sleep` directly is a path no test can
+        afford to enter, which is exactly how it came to be broken.
+        """
+        self._sleep(self.window + 2)
+
 
 def ingest_universe(
     universe: list[tuple[str, str, str]],
@@ -132,6 +146,7 @@ def ingest_universe(
     days: int,
     batch: int,
     progress_file: Path = PROGRESS_FILE,
+    pacer: "WindowPacer | None" = None,
 ) -> tuple[dict[str, tuple[int, int]], bool]:
     """Ingest up to `batch` tickers not yet attempted, top-down by market cap.
 
@@ -150,7 +165,7 @@ def ingest_universe(
     done = load_progress(progress_file)
     todo = [r for r in universe if r[0] not in done][:batch]
 
-    pacer = WindowPacer()
+    pacer = pacer or WindowPacer()
     out: dict[str, tuple[int, int]] = {}
     for symbol, name, _mcap in todo:
         pacer.wait()
@@ -169,7 +184,7 @@ def ingest_universe(
                 f"(retry {waits}/{MAX_WINDOW_WAITS})",
                 file=sys.stderr,
             )
-            time.sleep(pacer.window + 2)
+            pacer.sleep_window()
             source.quota_exhausted = False
             items = source.search(query, days=days)
         if getattr(source, "quota_exhausted", False):

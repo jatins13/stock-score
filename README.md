@@ -15,7 +15,7 @@ docker compose up -d                                  # Postgres on :5433
 cp .env.example .env                                  # optional: add API keys
 ./venv/bin/python -m stockscore.run RELIANCE.NS       # writes out/*.html
 ./venv/bin/python -m stockscore.jobs.ingest_news      # the one cron
-./venv/bin/pytest                                     # 285 tests, ~4s, offline
+./venv/bin/pytest                                     # 289 tests, ~4s, offline
 ```
 
 Prefer a browser? `pip install -e ".[web]"` once, then:

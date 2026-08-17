@@ -102,3 +102,96 @@ def test_pacer_never_sleeps_when_requests_are_already_well_spaced():
     clock.t += 10.0  # a lot more than the 2s interval has passed
     pacer.wait()  # delta = 100 + 2 - 110 < 0 -> no sleep
     assert slept == []
+
+
+def test_the_recovery_sleep_uses_the_configured_window():
+    """Regression: `sleep_window` read `pacer.window`, which was never assigned
+    — only the `WINDOW` class constant and `self.interval` existed. Every 429
+    recovery therefore died with AttributeError instead of waiting, and no test
+    reached the path because it called `time.sleep` directly."""
+    slept: list[float] = []
+    pacer = j.WindowPacer(burst=3, window=6, clock=FakeClock(), sleep=slept.append)
+
+    pacer.sleep_window()
+
+    assert slept == [8.0]  # the configured 6s window, not the real 900s one
+
+
+# --------------------------------------------------------------------------
+# ingest_universe — what a 429 does to progress
+# --------------------------------------------------------------------------
+
+
+class FakeSource:
+    """A news adapter whose `search` follows a script of outcomes.
+
+    `True` means "this call is rate-limited", mirroring what NewsDataSource does
+    on HTTP 429: return no items AND raise the quota flag.
+    """
+
+    name = "fake"
+
+    def __init__(self, script: list[bool]) -> None:
+        self.script = list(script)
+        self.quota_exhausted = False
+        self.calls = 0
+
+    def search(self, query: str, *, days: int = 7):
+        self.calls += 1
+        limited = self.script.pop(0) if self.script else False
+        self.quota_exhausted = limited
+        return [] if limited else [f"article for {query}"]
+
+
+def drain(monkeypatch, tmp_path, source: FakeSource, universe=None):
+    """Run `ingest_universe` with the store and the clock stubbed out."""
+    monkeypatch.setattr(j, "make_news_source", lambda cfg: source)
+    monkeypatch.setattr(j.db, "upsert_instrument", lambda inst: 1)
+    monkeypatch.setattr(j.db, "upsert_news", lambda iid, items: (len(items), 0))
+    progress = tmp_path / "progress.tsv"
+    pacer = j.WindowPacer(burst=3, window=6, clock=FakeClock(), sleep=lambda dt: None)
+    result, quota_hit = j.ingest_universe(
+        universe or [("RELIANCE", "Reliance Industries", "1")],
+        days=7,
+        batch=10,
+        progress_file=progress,
+        pacer=pacer,
+    )
+    return result, quota_hit, j.load_progress(progress)
+
+
+def test_a_rate_limit_that_clears_marks_the_symbol_and_continues(monkeypatch, tmp_path):
+    source = FakeSource([True, False])  # 429, then fine on the retry
+
+    result, quota_hit, done = drain(monkeypatch, tmp_path, source)
+
+    assert source.calls == 2  # it actually retried rather than dying
+    assert quota_hit is False
+    assert done == {"RELIANCE"}
+    assert result["RELIANCE"] == (1, 0)
+
+
+def test_a_rate_limit_that_never_clears_leaves_the_symbol_unmarked(monkeypatch, tmp_path):
+    """The whole point of the flag. A marked symbol is never revisited, so
+    marking one that was quota-stopped would lose its coverage permanently —
+    absence and failure must stay distinguishable."""
+    source = FakeSource([True] * 5)
+
+    result, quota_hit, done = drain(monkeypatch, tmp_path, source)
+
+    assert quota_hit is True
+    assert done == set()  # NOT marked: tomorrow's cron retries it
+    assert result == {}
+
+
+def test_the_drain_stops_at_the_quota_wall_rather_than_burning_the_rest(monkeypatch, tmp_path):
+    """One 429 ends the run. Continuing would spend nothing but would mark
+    later symbols against a dead quota."""
+    source = FakeSource([False, True, True, True])
+    universe = [("AAA", "Alpha", "3"), ("BBB", "Beta", "2"), ("CCC", "Gamma", "1")]
+
+    result, quota_hit, done = drain(monkeypatch, tmp_path, source, universe)
+
+    assert quota_hit is True
+    assert done == {"AAA"}  # the one that succeeded, and only it
+    assert list(result) == ["AAA"]
