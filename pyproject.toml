@@ -43,6 +43,10 @@ dependencies = [
 # HTML -> PDF. Needs system libs (macOS: brew install pango gdk-pixbuf libffi).
 # Deliberately optional so a missing brew formula never blocks a run.
 pdf = ["weasyprint>=62"]
+# The local UI (stockscore/web.py). Optional because the pipeline is a CLI and
+# stays one — nothing outside that module imports these, so a machine that only
+# ever runs the cron never installs a web server.
+web = ["fastapi>=0.115", "uvicorn>=0.30"]
 dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [tool.ruff]

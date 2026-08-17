@@ -15,8 +15,18 @@ docker compose up -d                                  # Postgres on :5433
 cp .env.example .env                                  # optional: add API keys
 ./venv/bin/python -m stockscore.run RELIANCE.NS       # writes out/*.html
 ./venv/bin/python -m stockscore.jobs.ingest_news      # the one cron
-./venv/bin/pytest                                     # 206 tests, ~2s, offline
+./venv/bin/pytest                                     # 259 tests, ~4s, offline
 ```
+
+Prefer a browser? `pip install -e ".[web]"` once, then:
+
+```bash
+./venv/bin/python -m stockscore.web                   # http://127.0.0.1:8000
+```
+
+Type or pick a ticker, press Analyse, and the report renders in the page. It is
+a shell over the same entry point, not a second pipeline — see
+[The UI is a caller, not a layer](#the-ui-is-a-caller-not-a-layer).
 
 ## How it stays honest
 
@@ -51,6 +61,7 @@ withheld.
 ```
 stockscore/
 ├── run.py          CLI: parse args, call run_analysis, print
+├── web.py          the same three things over HTTP. No pipeline logic.
 ├── analyzer.py     BaseAnalyzer → EquityAnalyzer; asyncio fan-out, no framework
 ├── evidence.py     THE seam. Facts in, facts out. Verdict lives outside it.
 ├── db.py           Postgres. UNIQUE(instrument_id, trading_date) is the cache,
@@ -73,6 +84,30 @@ stockscore/
 └── jobs/
     └── ingest_news.py  the only always-on piece. Append-only.
 ```
+
+## The UI is a caller, not a layer
+
+`run.py` says "no services and no daemon", and that is still the design. `web.py`
+does not contradict it, because it adds nothing: it validates a ticker, calls
+`run_analysis`, and serves files out of `out/`. The seam it calls is
+`run_analysis(inst, force=...)` — a signature that never mentions HTTP, which is
+exactly what its docstring promised. A second caller was therefore free, and
+`tests/test_web.py` asserts the module never imports `compute/`, `scoring` or
+`reason/` so it stays that way.
+
+Two consequences worth knowing:
+
+- **A run blocks its request.** A cold run is tens of seconds; the browser holds
+  the connection and shows a spinner. No queue and no job table, because
+  `analysis_run` is already where run state lives and a second home for it would
+  be a bug waiting to happen.
+- **The run endpoint is `def`, not `async def`.** The fan-out uses `asyncio.run`,
+  which raises inside a running loop, so the handler must land in Starlette's
+  worker threadpool. A test exercises that path deliberately rather than
+  trusting a comment.
+
+The web extra is optional (`pip install -e ".[web]"`): a machine that only runs
+the cron never installs a web server.
 
 ## Running without keys
 

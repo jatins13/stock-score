@@ -319,6 +319,37 @@ def find_run(instrument_id: int, trading_date: date) -> dict[str, Any] | None:
         ).fetchone()
 
 
+def recent_runs(limit: int = 25) -> list[dict[str, Any]]:
+    """Newest runs across every instrument, for the web index.
+
+    Selects columns rather than `*` on purpose: `evidence` is the whole store as
+    JSONB and a list page has no use for it — pulling twenty of those over the
+    wire to render twenty table rows would be the one query in this file worth
+    being ashamed of.
+    """
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT i.symbol, i.market, i.meta ->> 'longName' AS name,
+                   r.trading_date, r.confidence, r.status,
+                   r.verdict -> 'score' ->> 'band' AS band
+              FROM analysis_run r
+              JOIN instrument i ON i.id = r.instrument_id
+             ORDER BY r.created_at DESC
+             LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+
+
+def known_symbols() -> list[str]:
+    """Every instrument ever analysed. The web form's autocomplete, which is why
+    it returns bare symbols and not `Instrument`s."""
+    with connect() as conn:
+        rows = conn.execute("SELECT symbol FROM instrument ORDER BY symbol").fetchall()
+    return [row["symbol"] for row in rows]
+
+
 def save_run(
     instrument_id: int,
     trading_date: date,
