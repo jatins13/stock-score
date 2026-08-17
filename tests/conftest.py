@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from stockscore.config import Profile, load_profiles
+from stockscore.config import Profile, Settings, load_profiles
 from stockscore.evidence import (
     ConsensusBlock,
     Datum,
@@ -31,6 +31,20 @@ from stockscore.evidence import (
     SectionStatus,
 )
 from stockscore.instrument import equity
+
+
+@pytest.fixture(autouse=True)
+def _settings_ignore_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop `Settings()` reading the developer's `.env`.
+
+    The suite already promises to touch no network and no database; reading the
+    machine's own config is the same class of leak and fails the same way — at a
+    distance, on someone else's machine. It surfaced when a `.env` set
+    GEMINI_CHEAP_MODEL and a test asserting the shipped DEFAULT model started
+    failing, which is a true statement about the .env and a useless one about
+    the code under test.
+    """
+    monkeypatch.setattr(Settings, "model_config", {**Settings.model_config, "env_file": None})
 
 
 def make_frame(
