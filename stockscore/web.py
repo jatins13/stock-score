@@ -37,7 +37,7 @@ from pydantic import BaseModel
 from stockscore import db, report
 from stockscore.analyzer import run_analysis
 from stockscore.config import settings
-from stockscore.instrument import equity
+from stockscore.instrument import equity, report_stem
 
 #: Tickers only. The date half of a report path is typed as `date` below and so
 #: cannot carry a traversal, which leaves the symbol as the one untrusted
@@ -113,7 +113,7 @@ def get_report(symbol: str, run_date: date) -> FileResponse:
     path came from another machine cannot point this at an arbitrary file.
     """
     out_dir = settings().report_dir.resolve()
-    path = (out_dir / f"{_clean_symbol(symbol).replace('.', '_')}_{run_date}.html").resolve()
+    path = (out_dir / f"{report_stem(symbol)}_{run_date}.html").resolve()
     if not path.is_relative_to(out_dir) or not path.is_file():
         raise HTTPException(404, f"no report for {symbol} on {run_date}")
     return FileResponse(path, media_type="text/html")

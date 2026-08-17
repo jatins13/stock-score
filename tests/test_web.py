@@ -174,7 +174,7 @@ def test_a_dead_ticker_is_a_502_not_a_traceback(client, monkeypatch):
 
 def test_report_is_served_from_the_report_dir(client, monkeypatch, tmp_path):
     out = _point_report_dir_at(monkeypatch, tmp_path)
-    (out / "RELIANCE_NS_2026-08-17.html").write_text("<h1>report</h1>", encoding="utf-8")
+    (out / "RELIANCE_NSE_2026-08-17.html").write_text("<h1>report</h1>", encoding="utf-8")
 
     res = client.get("/report/RELIANCE.NS/2026-08-17")
 

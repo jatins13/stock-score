@@ -14,6 +14,22 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+#: yfinance ticker suffix -> full exchange name, for report filenames.
+_EXCHANGE_SUFFIXES = {"NS": "NSE", "BO": "BSE"}
+
+
+def report_stem(symbol: str) -> str:
+    """Filename-safe stem: `RELIANCE.NS` -> `RELIANCE_NSE`, `AAPL` -> `AAPL`.
+
+    yfinance suffixes are abbreviated (`.NS`, `.BO`); filenames spell the
+    exchange out. Symbols without a suffix (US tickers, indices) pass through
+    uppercased, and an unrecognised suffix stays as-is.
+    """
+    base, sep, suffix = symbol.rpartition(".")
+    if not sep:
+        return symbol.upper()
+    return f"{base.upper()}_{_EXCHANGE_SUFFIXES.get(suffix.upper(), suffix.upper())}"
+
 
 class AssetClass(StrEnum):
     EQUITY = "EQUITY"

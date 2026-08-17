@@ -37,6 +37,7 @@ from stockscore.evidence import (
     QuarterFacts,
     Verdict,
 )
+from stockscore.instrument import report_stem
 
 #: The handful of palette steps the matplotlib fallback needs. Duplicated from
 #: the CSS custom properties above rather than parsed out of them — two
@@ -876,7 +877,7 @@ def save(
 ) -> Path:
     """Write the HTML report and, if WeasyPrint is installed, a PDF beside it."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{ev.instrument.symbol.replace('.', '_')}_{ev.run_date}"
+    stem = f"{report_stem(ev.instrument.symbol)}_{ev.run_date}"
     html_path = out_dir / f"{stem}.html"
     html_path.write_text(render_html(ev, confidence=confidence, verdict=verdict), encoding="utf-8")
 
