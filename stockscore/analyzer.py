@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from stockscore import db, report
+from stockscore import db, guardrails, report, scoring
 from stockscore.compute import peers as peers_mod
 from stockscore.compute import ratios as ratios_mod
 from stockscore.compute import technicals as tech_mod
@@ -31,8 +31,14 @@ from stockscore.evidence import (
     PriceBlock,
     Provenance,
     SectionStatus,
+    Verdict,
 )
 from stockscore.instrument import AssetClass, Instrument
+from stockscore.reason import make_reasoner
+from stockscore.reason import news as news_reason
+from stockscore.reason import results as results_reason
+from stockscore.reason import synthesis as synthesis_reason
+from stockscore.reason.base import Reasoner
 from stockscore.sources import make_market_source
 from stockscore.sources.base import MarketSnapshot, MarketSource
 from stockscore.sources.market import bars_to_frame, frame_to_bars
@@ -57,10 +63,18 @@ class BaseAnalyzer(ABC):
     """The shared spine. Subclasses override only which agents run and what
     verdict comes out."""
 
-    def __init__(self, market: MarketSource | None = None, cfg: Settings | None = None) -> None:
+    def __init__(
+        self,
+        market: MarketSource | None = None,
+        cfg: Settings | None = None,
+        reasoner: Reasoner | None = None,
+    ) -> None:
         self.cfg = cfg or settings()
         #: default adapter comes from Settings.market_source ("yfinance" | "kite")
         self.market = market or make_market_source(self.cfg)
+        #: and the reasoning plane from Settings.reason_source ("anthropic" |
+        #: "offline"). Injected in tests, same as `market`.
+        self.reasoner = reasoner or make_reasoner(self.cfg)
 
     # -- the template method -----------------------------------------------
 
@@ -96,14 +110,20 @@ class BaseAnalyzer(ABC):
         conf = confidence(ev, profile)
 
         verdict = self.verdict(ev)  # DIVERGES per class
-        path = report.save(ev, self.cfg.report_dir, confidence=conf)
+        # Once a score exists it owns the confidence figure: `weights_used` is a
+        # direct measurement of how much of the rubric was populated, where
+        # coverage is only a proxy for it (see scoring.rubric_confidence).
+        if verdict is not None:
+            conf = verdict.score.confidence
+        verdict_json = verdict.model_dump(mode="json") if verdict is not None else None
+        path = report.save(ev, self.cfg.report_dir, confidence=conf, verdict=verdict)
 
         db.save_run(
             instrument_id,
             ev.run_date,
             ev.to_jsonb(),
             confidence=conf,
-            verdict=verdict,
+            verdict=verdict_json,
             artifact_path=str(path),
             status="degraded" if ev.degraded else "ok",
         )
@@ -111,7 +131,7 @@ class BaseAnalyzer(ABC):
             instrument=inst,
             run_date=ev.run_date,
             confidence=conf,
-            verdict=verdict,
+            verdict=verdict_json,
             report_path=str(path),
             degraded=ev.degraded,
         )
@@ -122,7 +142,7 @@ class BaseAnalyzer(ABC):
     async def build_evidence(self, inst: Instrument) -> EvidenceStore: ...
 
     @abstractmethod
-    def verdict(self, ev: EvidenceStore) -> dict[str, Any] | None: ...
+    def verdict(self, ev: EvidenceStore) -> Verdict | None: ...
 
 
 class EquityAnalyzer(BaseAnalyzer):
@@ -159,11 +179,50 @@ class EquityAnalyzer(BaseAnalyzer):
 
         return self._assemble(inst, target, peer_snaps, degraded)
 
-    def verdict(self, ev: EvidenceStore) -> dict[str, Any] | None:
-        """Week 1 has no verdict on purpose. The rubric is build-plan Step 5,
-        and a numbers-only report with no score is already trustworthy — which
-        is exactly why doc 2 §07 says ship this first."""
-        return None
+    def verdict(self, ev: EvidenceStore) -> Verdict | None:
+        """Score, narrate, then check the narrative against the numbers.
+
+        The order is the point (doc 2 §07 Step 5). The rubric runs first over
+        evidence alone, so the band exists before any model sees it and cannot
+        be talked into a different value — the model is handed the band and may
+        move it by one. Then every figure in its prose is verified back against
+        the store, and anything that does not trace is flagged for the report
+        rather than quietly shipped.
+        """
+        profile = profile_for(ev.instrument.asset_class)
+        base_score = scoring.score(ev, profile)
+
+        narrative = synthesis_reason.write_narrative(self.reasoner, ev, band=base_score.band)
+        ev.degraded.extend(self._drain_reasoner())
+
+        if narrative is None:
+            return Verdict(score=base_score)
+
+        flagged, uncited = guardrails.verify_narrative(narrative, ev)
+        for key in guardrails.unknown_citations(narrative, ev):
+            uncited.append(f"narrative cited unknown evidence key {key!r}")
+
+        # Re-score WITH the narrative so the ±1 nudge lands, but only once the
+        # fact-check has run: an adjustment justified by a fabricated number is
+        # not an adjustment worth honouring.
+        if flagged:
+            ev.degraded.append(
+                f"synthesis: {len(flagged)} figure(s) in the narrative did not trace "
+                "to evidence — nudge withheld"
+            )
+            return Verdict(score=base_score, narrative=narrative, flagged=flagged + uncited)
+
+        final = scoring.score(ev, profile, narrative=narrative)
+        return Verdict(score=final, narrative=narrative, flagged=uncited)
+
+    def _drain_reasoner(self) -> list[str]:
+        """Move the reasoner's accumulated notes into the run's degradations.
+
+        Drained rather than read, so a second phase never re-reports the first
+        phase's problems — the same reason `MarketSnapshot.errors` is consumed
+        once."""
+        notes, self.reasoner.errors[:] = list(self.reasoner.errors), []
+        return notes
 
     # -- assembly ----------------------------------------------------------
 
@@ -269,6 +328,39 @@ class EquityAnalyzer(BaseAnalyzer):
                 "no stored articles in the last "
                 f"{self.cfg.news_window_days} days — run stockscore.jobs.ingest_news"
             )
+
+        # --- reasoning plane (doc 2 §07 Step 4) ----------------------------
+        # Both phases are cheap-model work over documents we already hold, and
+        # both degrade to explicit no-data. Note neither can *invent* a
+        # dimension: with no PDFs there are no quarters, and with no stored
+        # articles there is no sentiment.
+        ev.quarters = results_reason.read_quarters(self.reasoner, self.cfg.filings_dir, inst.symbol)
+        if ev.quarters:
+            ev.coverage["results"] = classify(today, "results", profile)
+        else:
+            ev.coverage["results"] = SectionStatus.missing(
+                f"no readable results PDFs in {self.cfg.filings_dir}"
+            )
+
+        if ev.news:
+            ev.news_summary = news_reason.summarise(self.reasoner, inst.symbol, ev.news)
+            if ev.news_summary is None:
+                # articles are stored but unlabelled: the section still renders
+                # the headlines, it just carries no sentiment score
+                ev.degraded.append("news: sentiment unavailable, showing headlines only")
+
+        ev.degraded.extend(self._drain_reasoner())
+        if isinstance(note := getattr(self.reasoner, "note", None), str):
+            ev.degraded.append(note)
+
+        # --- valuation: scored from ratios, so it is present iff they are ---
+        # doc 5 §01's own-5yr-median anchors need a stored history of multiples
+        # we do not keep yet; scoring.score_valuation uses absolute bands from
+        # scoring.yaml instead, and those are as fresh as the ratios they read.
+        if ev.fundamentals:
+            ev.coverage["valuation"] = ev.coverage.get(
+                "fundamentals", SectionStatus.missing()
+            ).model_copy()
 
         return ev
 

@@ -59,10 +59,10 @@ def fill_coverage(ev: EvidenceStore, profile: Profile, *, today: date | None = N
 
 
 _PLANNED = {
-    "results": "quarterly results reader lands in build-plan Step 4",
-    "news": "news ingest cron lands in build-plan Step 3",
+    "results": "no readable results PDFs — drop them in data/filings/",
+    "news": "no stored articles — run stockscore.jobs.ingest_news",
     "ownership_flows": "ownership & flows agent is post-v1 (doc 5 §01)",
-    "valuation": "needs own-5yr-median anchors — build-plan Step 5",
+    "valuation": "needs fundamentals; scored from absolute bands in scoring.yaml",
 }
 
 

@@ -9,18 +9,26 @@ injection in one. A test asks for a fixture by naming it as a parameter; there
 is no annotation on the test itself.
 """
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from stockscore.config import Profile, load_profiles
 from stockscore.evidence import (
+    ConsensusBlock,
     Datum,
     EvidenceStore,
+    Freshness,
+    NewsItem,
+    NewsSummary,
+    PeerRow,
     PriceBar,
     PriceBlock,
     Provenance,
+    QuarterFacts,
+    SectionStatus,
 )
 from stockscore.instrument import equity
 
@@ -122,4 +130,109 @@ def sample_evidence() -> EvidenceStore:
         run_date=today,
         price=PriceBlock(bars=bars, prov=prov),
         technicals={"rsi_14": Datum.of(55.0, Provenance.computed(today))},
+    )
+
+
+TODAY = date(2026, 8, 7)
+
+
+@pytest.fixture
+def equity_profile() -> Profile:
+    """The real scoring.yaml equity profile.
+
+    Loaded from the shipped file rather than hand-built: the anchors ARE the
+    thing under test in `test_scoring.py`, and a fixture that invented its own
+    would test arithmetic while letting a broken config through.
+    """
+    return load_profiles()["equity"]
+
+
+@pytest.fixture
+def full_evidence() -> EvidenceStore:
+    """A store with every dimension a v1 run can populate, and nothing else.
+
+    Deliberately mid-range rather than flattering — a fixture where everything
+    scores 100 cannot tell a working weighted sum from a broken one. Note
+    `ownership_flows` is absent on purpose: it has weight in scoring.yaml and no
+    producer, so it must renormalise out.
+    """
+    prov = Provenance(source="yfinance", as_of=TODAY)
+    computed = Provenance.computed(TODAY)
+    bars = [
+        PriceBar(
+            date=TODAY - timedelta(days=i),
+            open=1300.0,
+            high=1320.0,
+            low=1290.0,
+            close=1300.0,
+            volume=5_000_000.0,
+        )
+        for i in range(9, -1, -1)
+    ]
+    return EvidenceStore(
+        instrument=equity("RELIANCE.NS", sector="Energy", longName="Reliance Industries Limited"),
+        run_date=TODAY,
+        price=PriceBlock(bars=bars, prov=prov),
+        fundamentals={
+            "pe": Datum.of(24.0, prov),
+            "pb": Datum.of(2.0, prov),
+            "ev_ebitda": Datum.of(11.6, prov),
+            "profit_margin": Datum.of(0.066, prov),
+            "operating_margin": Datum.of(0.123, prov),
+            "revenue_growth": Datum.of(0.297, prov),
+            "earnings_growth": Datum.of(-0.224, prov),
+            "debt_to_equity": Datum.of(36.653, prov),
+        },
+        technicals={
+            "sma_200": Datum.of(1250.0, computed),
+            "rsi_14": Datum.of(55.0, computed),
+            "macd_hist": Datum.of(2.0, computed),
+            "week52_position": Datum.of(60.0, computed),
+            "volume_trend": Datum.of(1.1, computed),
+        },
+        consensus=ConsensusBlock(
+            analyst_count=21,
+            target_mean=Datum.of(1560.0, prov),
+            recommendation_mean=Datum.of(2.0, prov),
+        ),
+        peers=[
+            PeerRow(
+                symbol="RELIANCE.NS",
+                is_target=True,
+                metrics={"pe": 24.0, "roe": None},
+                percentiles={"pe": 25.0, "profit_margin": 75.0},
+            ),
+            PeerRow(symbol="ONGC.NS", metrics={"pe": 6.9, "roe": 0.14}),
+        ],
+        quarters=[
+            QuarterFacts(period="Q4 FY26", revenue=240_000.0, margin_pct=7.1, eps=22.0),
+            QuarterFacts(period="Q1 FY27", revenue=252_000.0, margin_pct=8.4, eps=24.5),
+        ],
+        news=[
+            NewsItem(
+                headline="Reliance refining margins hold up",
+                url="https://example.com/a",
+                published_at=datetime(2026, 8, 6, 9, 0, tzinfo=UTC),
+                source="example",
+            )
+        ],
+        news_summary=NewsSummary(
+            score=0.3,
+            themes=["refining margins"],
+            summary="Coverage focused on refining margins.",
+            prov=Provenance(source="llm:anthropic", as_of=date(2026, 8, 6)),
+        ),
+        coverage={
+            dim: SectionStatus(state=Freshness.FRESH, as_of=TODAY)
+            for dim in (
+                "price",
+                "fundamentals",
+                "valuation",
+                "technicals",
+                "consensus",
+                "peers",
+                "results",
+                "news",
+            )
+        },
     )

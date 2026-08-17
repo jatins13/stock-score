@@ -108,8 +108,25 @@ class Profile(BaseModel):
 
     weights: dict[str, float]
     freshness_days: dict[str, int]
+    #: metric -> [worst, best]. See scoring.yaml; the direction lives in the
+    #: numbers, so a lower-is-better metric is simply a descending pair.
+    anchors: dict[str, list[float]] = Field(default_factory=dict)
     staleness_decay: float = 0.5
     overrides: dict[str, Override] = Field(default_factory=dict)
+
+    @field_validator("anchors")
+    @classmethod
+    def _pairs(cls, anchors: dict[str, list[float]]) -> dict[str, list[float]]:
+        for name, pair in anchors.items():
+            if len(pair) != 2:
+                raise ValueError(f"anchor {name!r} must be [worst, best], got {pair}")
+            if pair[0] == pair[1]:
+                raise ValueError(f"anchor {name!r} has worst == best, which scores nothing")
+        return anchors
+
+    def anchor(self, metric: str) -> tuple[float, float] | None:
+        pair = self.anchors.get(metric)
+        return (pair[0], pair[1]) if pair else None
 
     @field_validator("weights")
     @classmethod

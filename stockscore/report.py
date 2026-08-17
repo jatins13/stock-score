@@ -26,7 +26,15 @@ import matplotlib
 matplotlib.use("Agg")  # headless: no GUI backend on a server or in a cron
 import matplotlib.pyplot as plt
 
-from stockscore.evidence import DIMENSIONS, EvidenceStore, Freshness, PeerRow
+from stockscore.evidence import (
+    DIMENSIONS,
+    EvidenceStore,
+    Freshness,
+    NewsSummary,
+    PeerRow,
+    QuarterFacts,
+    Verdict,
+)
 
 _BADGE = {
     Freshness.FRESH: ("●", "fresh"),
@@ -75,6 +83,27 @@ img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
         color: #656d76; font-size: 12px; }
 .warn { background: #fff8c5; border: 1px solid #d4a72c; border-radius: 6px;
         padding: 10px 14px; margin: 16px 0; font-size: 13px; }
+.alarm { background: #ffebe9; border: 1px solid #cf222e; border-radius: 6px;
+         padding: 10px 14px; margin: 16px 0; font-size: 13px; }
+.verdict { display: flex; align-items: center; gap: 18px; border: 1px solid var(--line);
+           border-radius: 8px; padding: 14px 18px; margin: 18px 0; }
+.band { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.band small { font-size: 15px; font-weight: 500; color: #656d76; }
+.bars { flex: 1; display: grid; grid-template-columns: 128px 1fr 52px; gap: 3px 10px;
+        align-items: center; font-size: 12px; }
+.bar { background: #eaeef2; border-radius: 3px; height: 9px; overflow: hidden; }
+.bar span { display: block; height: 100%; background: #0969da; }
+.bar span.low { background: #cf222e; }
+.bar span.mid { background: #9a6700; }
+.wt { color: #656d76; text-align: right; font-variant-numeric: tabular-nums; }
+blockquote { margin: 0 0 14px; padding: 0 0 0 14px; border-left: 3px solid var(--line); }
+.cites { font-size: 11px; color: #656d76; font-family: ui-monospace, monospace; }
+ul.claims { padding-left: 18px; }
+ul.claims li { margin-bottom: 7px; }
+.sent { font-weight: 600; }
+.sent.positive { color: var(--fresh); }
+.sent.negative { color: #cf222e; }
+.sent.neutral { color: var(--missing); }
 """
 
 
@@ -192,12 +221,134 @@ def _peer_table(rows: list[PeerRow]) -> str:
     return f"<table><thead><tr><th>Company</th>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def _verdict_block(verdict: Verdict) -> str:
+    """The band, and the sub-scores that produced it.
+
+    doc 2 C10: the rubric weights are an opinion, so surface them — every
+    dimension shows its 0-100 sub-score *and* the renormalised weight it carried,
+    which is what makes "why 7" answerable without reading scoring.py.
+    """
+    score = verdict.score
+    rows = ""
+    for dimension, value in sorted(score.subs.items(), key=lambda kv: -kv[1]):
+        css = "low" if value < 34 else ("mid" if value < 67 else "")
+        weight = score.weights_used.get(dimension, 0.0)
+        rows += (
+            f"<div>{escape(dimension)}</div>"
+            f'<div class="bar"><span class="{css}" style="width:{value:.0f}%"></span></div>'
+            f'<div class="wt">{weight:.0f}%</div>'
+        )
+
+    notes: list[str] = [f"weighted base {score.base:.1f}/100"]
+    if score.adjustment:
+        reason = score.adjustment_reason or "no reason given"
+        notes.append(f"model nudge {score.adjustment:+g} ({escape(reason)})")
+    if score.overrides_applied:
+        notes.append("overrides: " + escape(", ".join(score.overrides_applied)))
+    missing = [d for d in DIMENSIONS if d not in score.subs and d != "price"]
+    if missing:
+        notes.append("excluded (no data): " + escape(", ".join(missing)))
+
+    return (
+        f'<div class="verdict"><div class="band">{score.band}<small>/10</small></div>'
+        f'<div class="bars">{rows}</div></div>'
+        f'<p class="sub">{" · ".join(notes)}</p>'
+    )
+
+
+def _claim(text: str, cites: list[str]) -> str:
+    tail = f'<div class="cites">{escape(" · ".join(cites))}</div>' if cites else ""
+    return f"{escape(text)}{tail}"
+
+
+def _narrative_block(verdict: Verdict) -> str:
+    """The model's prose, with every claim's evidence keys printed under it.
+
+    Printing the citations is not decoration — it is the reader's half of the
+    fact-check. `guardrails` verifies the numbers against these keys; showing
+    them means a human can spot-check the same way.
+    """
+    narrative = verdict.narrative
+    if narrative is None:
+        return ""
+    parts = [f"<blockquote>{_claim(narrative.thesis.text, narrative.thesis.cites)}</blockquote>"]
+    for title, claims in (("Bull case", narrative.bull), ("Bear case", narrative.bear)):
+        if claims:
+            items = "".join(f"<li>{_claim(c.text, c.cites)}</li>" for c in claims)
+            parts.append(f"<h3>{title}</h3><ul class='claims'>{items}</ul>")
+    if narrative.risks:
+        items = "".join(f"<li>{escape(r)}</li>" for r in narrative.risks)
+        parts.append(f"<h3>Risks</h3><ul class='claims'>{items}</ul>")
+    return "".join(parts)
+
+
+def _quarters_table(quarters: list[QuarterFacts]) -> str:
+    if not quarters:
+        return ""
+    rows = ""
+    for q in quarters:
+        guidance = escape(q.guidance) if q.guidance else "—"
+        rows += (
+            f"<tr><td>{escape(q.period)}</td><td>{_fmt(q.revenue)}</td>"
+            f"<td>{_fmt(q.margin_pct)}</td><td>{_fmt(q.eps)}</td>"
+            f'<td style="text-align:left">{guidance}</td></tr>'
+        )
+    return (
+        "<table><thead><tr><th>Period</th><th>Revenue</th><th>Margin %</th>"
+        f"<th>EPS</th><th>Guidance</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _news_block(ev: EvidenceStore) -> str:
+    """Headlines always; sentiment only if a model actually labelled them.
+
+    The two are separable on purpose — stored articles with no sentiment is a
+    real state (no key configured, or the call failed), and it renders as
+    headlines rather than as nothing.
+    """
+    if not ev.news:
+        return ""
+    summary: NewsSummary | None = ev.news_summary
+    head = ""
+    if summary is not None:
+        head = _cells(
+            {"sentiment (-1..1)": summary.score, "articles labelled": len(summary.labels)}
+        )
+        if summary.summary:
+            head += f"<blockquote>{escape(summary.summary)}</blockquote>"
+        if summary.themes:
+            head += f'<p class="sub">themes: {escape(", ".join(summary.themes))}</p>'
+
+    labels = {label.url: label for label in (summary.labels if summary else [])}
+    rows = ""
+    for item in ev.news[:15]:
+        label = labels.get(item.url)
+        tag = (
+            f'<span class="sent {label.sentiment}">{label.sentiment}</span>'
+            if label is not None
+            else '<span class="sent neutral">unlabelled</span>'
+        )
+        official = " <strong>[official]</strong>" if item.is_official else ""
+        rows += (
+            f'<tr><td style="text-align:left">'
+            f'<a href="{escape(item.url)}">{escape(item.headline)}</a>{official}</td>'
+            f"<td>{item.published_at.date()}</td><td>{tag}</td></tr>"
+        )
+    table = (
+        "<table><thead><tr><th>Headline</th><th>Published</th><th>Sentiment</th>"
+        f"</tr></thead><tbody>{rows}</tbody></table>"
+    )
+    return head + table
+
+
 # --------------------------------------------------------------------------
 # render
 # --------------------------------------------------------------------------
 
 
-def render_html(ev: EvidenceStore, *, confidence: float | None = None) -> str:
+def render_html(
+    ev: EvidenceStore, *, confidence: float | None = None, verdict: Verdict | None = None
+) -> str:
     inst = ev.instrument
     name = escape(str(inst.meta.get("longName") or inst.symbol))
 
@@ -247,9 +398,28 @@ def render_html(ev: EvidenceStore, *, confidence: float | None = None) -> str:
     sections.append(_section(ev, "consensus", consensus_body))
     sections.append(_section(ev, "peers", _peer_table(ev.peers)))
 
-    # Sections with no producer yet. They still render — that is the rule.
-    for dim in ("valuation", "results", "news", "ownership_flows"):
-        sections.append(_section(ev, dim, ""))
+    # Valuation has no block of its own: it is a sub-score over the ratios
+    # already shown above, so the section states that rather than repeating them.
+    valuation_body = ""
+    if verdict is not None and "valuation" in verdict.score.subs:
+        valuation_body = _cells(
+            {
+                "valuation sub-score": verdict.score.subs["valuation"],
+                "pe": ev.fundamentals["pe"].value if "pe" in ev.fundamentals else None,
+                "pb": ev.fundamentals["pb"].value if "pb" in ev.fundamentals else None,
+                "ev/ebitda": (
+                    ev.fundamentals["ev_ebitda"].value if "ev_ebitda" in ev.fundamentals else None
+                ),
+            }
+        )
+        valuation_body += (
+            '<p class="sub">Scored against absolute bands in scoring.yaml, deliberately '
+            "independent of the peer table above.</p>"
+        )
+    sections.append(_section(ev, "valuation", valuation_body))
+    sections.append(_section(ev, "results", _quarters_table(ev.quarters)))
+    sections.append(_section(ev, "news", _news_block(ev)))
+    sections.append(_section(ev, "ownership_flows", ""))
 
     assert {d for d in DIMENSIONS} == set(_TITLES), "every dimension needs a title"
 
@@ -257,6 +427,24 @@ def render_html(ev: EvidenceStore, *, confidence: float | None = None) -> str:
     if ev.degraded:
         items = "".join(f"<li>{escape(d)}</li>" for d in ev.degraded)
         warn = f"<div class='warn'><strong>Degraded dimensions</strong><ul>{items}</ul></div>"
+
+    # doc 2 C11: a flagged figure must never ship silently. It ships loudly.
+    alarm = ""
+    if verdict is not None and verdict.flagged:
+        items = "".join(f"<li>{escape(f)}</li>" for f in verdict.flagged)
+        alarm = (
+            "<div class='alarm'><strong>Fact-check flagged the narrative below</strong>"
+            f"<ul>{items}</ul>Treat the prose as unverified where these appear.</div>"
+        )
+
+    head = ""
+    if verdict is not None:
+        head = _verdict_block(verdict) + alarm + _narrative_block(verdict)
+        if verdict.narrative is None:
+            head += (
+                "<p class='sub'>No narrative: the reasoning plane produced nothing for "
+                "this run. The band above is pure arithmetic.</p>"
+            )
 
     conf = f" · confidence {confidence:.0%}" if confidence is not None else ""
 
@@ -268,21 +456,32 @@ def render_html(ev: EvidenceStore, *, confidence: float | None = None) -> str:
 <p class="sub">{escape(inst.symbol)} · {escape(inst.market)} · {escape(str(inst.asset_class))}
  · run {ev.run_date}{escape(conf)}</p>
 {warn}
+{head}
 {"".join(sections)}
 <p class="foot">
-No score yet — build-plan Step 5 adds the rubric. Every number above is fetched
-or computed; none is written by a language model.<br/>
+Every figure on this page was fetched or computed by code and carries a source
+and an as-of date. The prose is written by a language model over those figures
+only; each claim lists the evidence keys it rests on, and any number that did not
+trace back is flagged above rather than removed.<br/>
+The band comes from a weighted rubric in <code>scoring.yaml</code>; the model may
+move it by at most one, with a stated reason.<br/>
 Generated {datetime.now().strftime("%Y-%m-%d %H:%M")} · informational only, not investment advice.
 </p>
 </body></html>"""
 
 
-def save(ev: EvidenceStore, out_dir: Path, *, confidence: float | None = None) -> Path:
+def save(
+    ev: EvidenceStore,
+    out_dir: Path,
+    *,
+    confidence: float | None = None,
+    verdict: Verdict | None = None,
+) -> Path:
     """Write the HTML report and, if WeasyPrint is installed, a PDF beside it."""
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{ev.instrument.symbol.replace('.', '_')}_{ev.run_date}"
     html_path = out_dir / f"{stem}.html"
-    html_path.write_text(render_html(ev, confidence=confidence), encoding="utf-8")
+    html_path.write_text(render_html(ev, confidence=confidence, verdict=verdict), encoding="utf-8")
 
     try:
         from weasyprint import HTML

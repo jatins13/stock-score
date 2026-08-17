@@ -33,6 +33,40 @@ profiles:
       block_deals: 90
       results: 120
 
+    # Scoring anchors: [worst, best]. A metric at `worst` scores 0, at `best`
+    # scores 100, linear in between and clamped outside. Note several pairs run
+    # DOWNWARDS (pe: 60 -> 8) because cheaper is better — the direction lives in
+    # the numbers, so `scoring.py` needs no per-metric special cases.
+    #
+    # These are opinions, and doc 2 C10 says to own that: they are hard-coded,
+    # they are mine, and the report prints the sub-score each one produced so
+    # "why 7" is always answerable. Tune them here, never in code.
+    anchors:
+      # valuation — absolute bands, deliberately independent of the peer table.
+      # Peer-relative standing is already its own dimension; deriving both from
+      # the same percentile would put a quarter of the rubric on one number.
+      pe: [60, 8]
+      pb: [8, 0.8]
+      ev_ebitda: [25, 4]
+      # fundamentals — quality of the business, not the price of it
+      roe: [0.0, 0.25]
+      profit_margin: [0.0, 0.20]
+      operating_margin: [0.0, 0.25]
+      revenue_growth: [-0.10, 0.25]
+      earnings_growth: [-0.20, 0.30]
+      debt_to_equity: [150, 10]
+      current_ratio: [0.6, 2.5]
+      # technicals — each is documented in scoring.py's rule
+      price_vs_sma200: [0.80, 1.20]
+      macd_hist_pct: [-2.0, 2.0]
+      volume_trend: [0.6, 1.6]
+      # consensus
+      target_upside_pct: [-20, 40]
+      recommendation_mean: [5, 1] # Yahoo scale: 1 = strong buy
+      # results
+      quarter_margin_pct: [0, 20]
+      quarter_revenue_growth_pct: [-10, 15]
+
     staleness_decay: 0.5 # stale sections count at 50% weight (Step 5)
 
     overrides: # red-flag layer, applied OUTSIDE the weighted sum (Step 5)

@@ -22,8 +22,9 @@ validation you'd have written by hand.
 
 from datetime import UTC, date, datetime
 from enum import StrEnum
+from typing import Literal
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, field_validator
 
 from stockscore.instrument import Instrument
 
@@ -137,14 +138,124 @@ class ConsensusBlock(BaseModel):
 
 
 class QuarterFacts(BaseModel):
-    """Filled by the LLM results-reader in build-plan Step 4. Reserved now so
-    the seam's shape does not change when that lands."""
+    """One quarter, read out of a results PDF by the cheap model (Step 4).
+
+    This is the one place an LLM writes *numbers* into the store, and it is
+    allowed only because it is transcription, not judgement: the model is
+    copying a figure off a page it was given, and `guardrails.verify_numbers`
+    checks every figure that reaches the prose against this record. Doubles as
+    the extraction schema — `reason/results.py` asks the model for exactly this
+    shape, so a malformed response fails at the pydantic boundary (doc 2 C7).
+    """
 
     period: str  # "Q1 FY27"
     revenue: float | None = None
     margin_pct: float | None = None
     eps: float | None = None
     guidance: str | None = None
+
+
+class ArticleSentiment(BaseModel):
+    """One article, labelled. `url` ties the label back to a stored NewsItem so
+    a sentiment score is never an unattributable vibe."""
+
+    url: str
+    sentiment: Literal["positive", "neutral", "negative"]
+    theme: str
+
+
+class NewsSummary(BaseModel):
+    """Output of the cheap sentiment model over stored articles (Step 4).
+
+    `score` is clamped to [-1, 1] on construction rather than trusted: JSON
+    Schema numeric bounds are not enforced by structured outputs, so the range
+    has to be a validator here or it is not a range at all.
+    """
+
+    score: float  # -1 (bearish) .. +1 (bullish)
+    themes: list[str] = Field(default_factory=list)
+    labels: list[ArticleSentiment] = Field(default_factory=list)
+    summary: str = ""
+    prov: Provenance
+
+    @field_validator("score")
+    @classmethod
+    def _clamp(cls, value: float) -> float:
+        return max(-1.0, min(1.0, value))
+
+
+# --------------------------------------------------------------------------
+# The reasoning plane's output — deliberately NOT part of EvidenceStore
+# --------------------------------------------------------------------------
+
+
+class Claim(BaseModel):
+    """One sentence of model prose, plus the evidence keys it rests on.
+
+    `cites` is what makes the fact-check mechanical instead of a regex fight
+    (doc 2 C11). Verifying "every number in `text` appears somewhere in the
+    store" flags every year and every percentage; verifying "every number in
+    `text` matches a Datum under a key this claim cited" is the actual
+    guarantee doc 1 promises — for any number on the page, which input it came
+    from.
+    """
+
+    text: str
+    cites: list[str] = Field(default_factory=list)
+
+
+class Narrative(BaseModel):
+    """The strong model's reading of evidence code already produced."""
+
+    thesis: Claim
+    bull: list[Claim] = Field(default_factory=list)
+    bear: list[Claim] = Field(default_factory=list)
+    risks: list[str] = Field(default_factory=list)
+    #: doc 2 C10 — the model may nudge the band by at most one, with a reason.
+    #: Clamped here, not trusted: the rubric owns the score.
+    adjustment: float = 0.0
+    adjustment_reason: str = ""
+
+    @field_validator("adjustment")
+    @classmethod
+    def _clamp(cls, value: float) -> float:
+        return max(-1.0, min(1.0, value))
+
+
+class Score(BaseModel):
+    """A 1-10 band and every input that produced it (doc 2 C10).
+
+    Auditable by construction: `subs` and `weights_used` are carried so the
+    report can answer "why 7" without re-running anything, and `weights_used`
+    is the *renormalised* set (doc 5 §04) so a missing dimension is visibly
+    excluded rather than silently counted as zero.
+    """
+
+    band: int  # 1..10
+    base: float  # 0..100, the weighted sum before banding
+    subs: dict[str, float] = Field(default_factory=dict)
+    weights_used: dict[str, float] = Field(default_factory=dict)
+    confidence: float = 0.0
+    adjustment: float = 0.0
+    adjustment_reason: str | None = None
+    overrides_applied: list[str] = Field(default_factory=list)
+
+
+class Verdict(BaseModel):
+    """What one run concluded — score, narrative, and the fact-check result.
+
+    Lives outside `EvidenceStore` on purpose. The store holds facts; this holds
+    a model's opinion about them, and keeping the two in separate objects is
+    the data-plane / reasoning-plane split made structural rather than
+    conventional (doc 1 §01). It is persisted in `analysis_run.verdict` as
+    JSONB, which is exactly the typed slot doc 4 §05 reserved.
+    """
+
+    score: Score
+    narrative: Narrative | None = None
+    #: Numbers in the prose that did NOT trace to cited evidence. Non-empty
+    #: means the report annotates rather than ships silently (doc 2 C11).
+    flagged: list[str] = Field(default_factory=list)
 
 
 class NewsItem(BaseModel):
@@ -198,9 +309,13 @@ class EvidenceStore(BaseModel):
     consensus: ConsensusBlock | None = None
     peers: list[PeerRow] = Field(default_factory=list)
 
-    # LLM plane — reserved, empty until Step 4
+    # LLM plane. Note what is and is not here: `quarters` is transcription and
+    # `news_summary` is a labelled reading of stored articles, both traceable to
+    # a source document. The narrative and the score are OPINIONS, and they live
+    # in `Verdict` instead — the plane split, enforced by the type.
     quarters: list[QuarterFacts] = Field(default_factory=list)
     news: list[NewsItem] = Field(default_factory=list)
+    news_summary: NewsSummary | None = None
 
     #: doc 5 §06 — Status, not bool. Every DIMENSION gets an entry, always.
     coverage: dict[str, SectionStatus] = Field(default_factory=dict)
