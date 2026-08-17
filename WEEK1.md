@@ -1,5 +1,15 @@
 # Week 1 — the deterministic slice
 
+> **Superseded, kept for the reasoning.** Week 1 is done: the compute plane is
+> implemented, the scaffolding is deleted, and Steps 3–5 have landed on top
+> (see [`README.md`](README.md)). The sections below still hold as the *why* —
+> the five load-bearing ideas in §1 and the two Java habits in §2 are the
+> permanent part. §3's "yours to build" and §5's done-when are historical.
+>
+> The compute plane was implemented in a single revertable commit
+> (`git log --oneline --grep "Implement the compute plane"`): revert it to get
+> the stubs back and redo the exercise with the tests still as the spec.
+
 **What week 1 is, in the docs' own terms:** learning-plan Stage 0 (`docs/6`) and
 build-plan Steps 1–2 (`docs/2`) are the same week. Skeleton + evidence store +
 store, then a numbers-only report end to end.

@@ -4,14 +4,106 @@ Multi-agent stock analysis for NSE/BSE equities, built so it can't quietly lie:
 code owns the numbers, a language model only ever arranges numbers code already
 produced.
 
-**Status: week 1 — the deterministic data plane.** No LLM yet, on purpose.
+**Status: MVP — build-plan Steps 1–5 complete.** Fetch → compute → score →
+narrate → fact-check → one self-contained HTML report.
 
 - Design docs: [`docs/StockScore_Design/0_Index.html`](docs/StockScore_Design/0_Index.html)
-- **Start here: [`WEEK1.md`](WEEK1.md)** — what's built, what you build, and what to read.
+- Week-1 notes (the deterministic slice, and what to read): [`WEEK1.md`](WEEK1.md)
 
 ```bash
-docker compose up -d
-./venv/bin/python -m stockscore.run RELIANCE.NS
+docker compose up -d                                  # Postgres on :5433
+cp .env.example .env                                  # optional: add API keys
+./venv/bin/python -m stockscore.run RELIANCE.NS       # writes out/*.html
+./venv/bin/python -m stockscore.jobs.ingest_news      # the one cron
+./venv/bin/pytest                                     # 206 tests, ~2s, offline
 ```
+
+## How it stays honest
+
+Five mechanisms, each one structural rather than a matter of discipline:
+
+**Every number carries provenance.** `Datum` cannot be constructed without a
+`Provenance`, so "where did this come from?" is always answerable. There is no
+code path that puts a bare float into the store.
+
+**Absence never becomes a number.** A ratio the provider does not have arrives
+as MISSING, not `0.0`. A dimension that cannot be scored is excluded from the
+weighted sum and the remaining weights renormalise — a missing analyst
+consensus must not read as "analysts hate it".
+
+**A section is never blank.** Every dimension renders as fresh,
+stale-with-an-age-badge, or an explicit no-data naming the command that would
+fill it. The state is itself information.
+
+**The score is arithmetic.** A weighted rubric over `scoring.yaml`, with every
+sub-score and every renormalised weight printed on the page. The language model
+may move the band by at most ±1, with a stated reason. It cannot write the
+score.
+
+**Every figure in the prose is verified.** The model is handed a key/value
+listing of the evidence and must cite the keys each claim rests on. After
+synthesis, every number in the prose is checked against a `Datum` under a cited
+key; anything that doesn't trace is flagged in red and the model's nudge is
+withheld.
+
+## Shape
+
+```
+stockscore/
+├── run.py          CLI: parse args, call run_analysis, print
+├── analyzer.py     BaseAnalyzer → EquityAnalyzer; asyncio fan-out, no framework
+├── evidence.py     THE seam. Facts in, facts out. Verdict lives outside it.
+├── db.py           Postgres. UNIQUE(instrument_id, trading_date) is the cache,
+│                   the idempotency guard and the rate-limit shield at once.
+├── config.py       Settings (env) + Profile (scoring.yaml), validated on load
+├── coverage.py     freshness → SectionStatus
+├── sources/        the outside world, behind one Protocol each
+│   ├── market.py   yfinance    news.py   NewsData.io + an offline corpus
+│   └── kite.py     official Indian feed, same seam
+├── compute/        pure functions. No I/O, no model, no hidden state.
+│   └── technicals.py · ratios.py · peers.py
+├── reason/         every module that touches an LLM, and only these
+│   ├── base.py     Reasoner protocol; anthropic + offline adapters, two tiers
+│   ├── results.py  results PDFs → typed quarters (cheap model)
+│   ├── news.py     stored articles → per-article sentiment (cheap model)
+│   └── synthesis.py evidence → cited narrative (strong model)
+├── scoring.py      the rubric: 1–10 + a bounded ±1 nudge
+├── guardrails.py   the numeric fact-check
+├── report.py       one self-contained HTML file, chart embedded as base64
+└── jobs/
+    └── ingest_news.py  the only always-on piece. Append-only.
+```
+
+## Running without keys
+
+Nothing here requires an API key. Each one buys a dimension:
+
+| Key | Buys | Without it |
+|---|---|---|
+| none | price, technicals, fundamentals, valuation, consensus, peers | — |
+| `NEWSDATA_API_KEY` | the news corpus | the cron reads `data/news/*.json` instead |
+| `ANTHROPIC_API_KEY` | results, sentiment, the narrative | those render as explicit no-data and confidence drops |
+
+The reasoning plane with no key produces **nothing** rather than plausible stub
+output — a fabricated number nobody labelled as fabricated is the failure this
+whole design exists to prevent.
+
+## Cron
+
+One scheduled job, and it only appends rows. `UNIQUE (url)` makes it safe to run
+as often as you like:
+
+```cron
+30 21 * * * cd /path/to/stock-score && ./venv/bin/python -m stockscore.jobs.ingest_news
+```
+
+## What is deliberately not built
+
+`ownership_flows` has weight in the rubric and no producer — promoter pledge and
+shareholding-pattern data is post-v1, so the dimension renormalises out and caps
+achievable confidence at 90%. The red-flag override layer that would consume it
+is complete and tested but inert. RAG, cross-source validation, an orchestration
+framework, and audit-trail infrastructure are all deferred on purpose (doc 2
+§08); `asyncio.gather` is the orchestrator and a SQL `WHERE` is the retrieval.
 
 Informational only — not investment advice.
