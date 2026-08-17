@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from stockscore.config import Settings
 from stockscore.evidence import ArticleSentiment, Claim, NewsItem, QuarterFacts
 from stockscore.reason import make_reasoner, synthesis
 from stockscore.reason import news as news_reason
@@ -163,9 +164,26 @@ def test_a_malformed_response_fails_at_the_pydantic_boundary():
     assert "ValidationError" in reasoner.errors[0]
 
 
-def test_a_live_reasoner_without_a_key_refuses_to_construct():
-    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
-        AnthropicReasoner(cheap_model="c", strong_model="s")
+def test_a_live_reasoner_with_no_key_defers_to_the_sdk(monkeypatch):
+    """An unset key is not the same as no credentials.
+
+    The SDK also resolves an `ant auth login` OAuth profile, so constructing
+    with `api_key=None` must reach the SDK and let *it* decide. Short-circuiting
+    on a falsy key would silently disable the reasoning plane for a user who is
+    perfectly authenticated — and then print a note saying otherwise.
+    """
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    seen: dict[str, object] = {}
+
+    class _SDK:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            self.messages = None
+
+    monkeypatch.setattr("anthropic.Anthropic", _SDK)
+    AnthropicReasoner(None, cheap_model="c", strong_model="s")
+    assert "api_key" not in seen, "a None key must not be forced onto the SDK"
 
 
 # --------------------------------------------------------------------------
@@ -179,16 +197,57 @@ def test_the_offline_reasoner_invents_nothing():
     assert "offline" in offline.note
 
 
-def test_the_factory_falls_back_to_offline_without_a_key(monkeypatch):
-    from stockscore.config import Settings
+class _SDKClient(FakeAnthropic):
+    """A stand-in for `anthropic.Anthropic` with its credential attributes."""
 
+    def __init__(self, api_key=None, auth_token=None, credentials=None, **_: object) -> None:
+        super().__init__(None)
+        self.api_key = api_key
+        self.auth_token = auth_token
+        self.credentials = credentials
+
+
+def test_the_factory_goes_offline_when_the_sdk_resolves_no_credentials(monkeypatch):
+    # The SDK does NOT raise on missing credentials — it raises on the first
+    # request. Without the probe, an unauthenticated run makes one doomed call
+    # per phase and reports three transport errors instead of one honest note.
+    monkeypatch.setattr("anthropic.Anthropic", lambda **kw: _SDKClient(**kw))
+    reasoner = make_reasoner(Settings(anthropic_api_key=None, reason_source="anthropic"))
+    assert reasoner.name == "offline"
+    assert "ant auth login" in reasoner.note
+
+
+def test_the_factory_uses_the_live_adapter_for_an_explicit_key(monkeypatch):
+    monkeypatch.setattr("anthropic.Anthropic", lambda **kw: _SDKClient(**kw))
+    cfg = Settings(anthropic_api_key="sk-ant-test", reason_source="anthropic")
+    assert make_reasoner(cfg).name == "anthropic"
+
+
+def test_an_oauth_profile_counts_as_credentials(monkeypatch):
+    """An unset ANTHROPIC_API_KEY is not the same as no credentials.
+
+    `ant auth login` stores a profile the SDK reads on its own. Treating a falsy
+    setting as "no reasoning plane" would silently disable it for that user and
+    then print a note saying no key is configured — which would be false.
+    """
+    monkeypatch.setattr("anthropic.Anthropic", lambda **kw: _SDKClient(credentials=object(), **kw))
     cfg = Settings(anthropic_api_key=None, reason_source="anthropic")
-    assert make_reasoner(cfg).name == "offline"
+    assert make_reasoner(cfg).name == "anthropic"
+
+
+def test_the_configured_models_reach_the_adapter(monkeypatch):
+    monkeypatch.setattr("anthropic.Anthropic", lambda **kw: _SDKClient(**kw))
+    cfg = Settings(
+        anthropic_api_key="sk-ant-test",
+        llm_cheap_model="cheap-x",
+        llm_strong_model="strong-y",
+    )
+    reasoner = make_reasoner(cfg)
+    assert reasoner._models[Tier.CHEAP] == "cheap-x"
+    assert reasoner._models[Tier.STRONG] == "strong-y"
 
 
 def test_the_factory_honours_an_explicit_offline_setting():
-    from stockscore.config import Settings
-
     cfg = Settings(anthropic_api_key="sk-test", reason_source="offline")
     assert make_reasoner(cfg).name == "offline"
 

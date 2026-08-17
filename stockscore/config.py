@@ -53,8 +53,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     #: doc 2 C8 — cheap model extracts, strong model synthesises. This is the
     #: entire cost-control strategy, so it is two settings, not one.
-    llm_cheap_model: str = "claude-haiku-4-5-20251001"
-    llm_strong_model: str = "claude-sonnet-5"
+    llm_cheap_model: str = "claude-haiku-4-5"
+    llm_strong_model: str = "claude-opus-5"
 
     scoring_yaml: Path = DEFAULT_SCORING_YAML
     report_dir: Path = PROJECT_ROOT / "out"

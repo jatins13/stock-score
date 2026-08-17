@@ -78,13 +78,17 @@ class AnthropicReasoner:
         # `client` may be injected (tests pass a fake), exactly like
         # `KiteMarketSource` — the established shape for this in the codebase.
         if client is None:
-            if not api_key:
-                raise ValueError("AnthropicReasoner needs an API key (ANTHROPIC_API_KEY)")
             # Imported lazily so the data plane runs with the SDK uninstalled —
             # the whole point of week 1 being LLM-free.
             import anthropic
 
-            client = anthropic.Anthropic(api_key=api_key)
+            # `api_key=None` is not "no credentials": the SDK then resolves
+            # ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an `ant auth login`
+            # profile on disk, in that order. Passing None through lets an
+            # OAuth-profile user work, and the SDK raises here if there really
+            # is nothing — which `make_reasoner` turns into the offline
+            # fallback with the SDK's own message attached.
+            client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
         self._client = client
         self._models = {Tier.CHEAP: cheap_model, Tier.STRONG: strong_model}
         self._max_tokens = max_tokens
