@@ -214,19 +214,12 @@ class EquityAnalyzer(BaseAnalyzer):
 
         # --- technicals: pure, derived from the bars above ----------------
         if ev.price is not None and len(ev.price.bars) >= 2:
-            frame = bars_to_frame(ev.price.bars)
-            try:
-                ev.technicals = tech_mod.all_technicals(frame)
-            except NotImplementedError:
-                ev.degraded.append("technicals: compute/technicals.py is still a stub")
+            ev.technicals = tech_mod.all_technicals(bars_to_frame(ev.price.bars))
 
         # --- fundamentals -------------------------------------------------
         if snap.info:
             as_of = snap.as_of or today
-            try:
-                ev.fundamentals = ratios_mod.extract(snap.info, as_of, source=self.market.name)
-            except NotImplementedError:
-                ev.degraded.append("fundamentals: compute/ratios.py is still a stub")
+            ev.fundamentals = ratios_mod.extract(snap.info, as_of, source=self.market.name)
             if ev.fundamentals:
                 ev.coverage["fundamentals"] = classify(as_of, "fundamentals", profile)
 
@@ -254,22 +247,16 @@ class EquityAnalyzer(BaseAnalyzer):
             for symbol, peer in peer_snaps.items():
                 if not peer.info:
                     continue
-                try:
-                    peer_ratios[symbol] = ratios_mod.extract(
-                        peer.info, peer.as_of or as_of, source=self.market.name
-                    )
-                except NotImplementedError:
-                    break
+                peer_ratios[symbol] = ratios_mod.extract(
+                    peer.info, peer.as_of or as_of, source=self.market.name
+                )
                 if "longName" in peer.info:
                     names[symbol] = str(peer.info["longName"])
             if peer_ratios:
-                try:
-                    ev.peers = peers_mod.build_table(
-                        inst.symbol, ev.fundamentals, peer_ratios, names=names
-                    )
-                    ev.coverage["peers"] = classify(as_of, "peers", profile)
-                except NotImplementedError:
-                    ev.degraded.append("peers: compute/peers.py is still a stub")
+                ev.peers = peers_mod.build_table(
+                    inst.symbol, ev.fundamentals, peer_ratios, names=names
+                )
+                ev.coverage["peers"] = classify(as_of, "peers", profile)
 
         return ev
 
