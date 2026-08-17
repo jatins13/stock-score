@@ -11,8 +11,10 @@ No network and no key. Two kinds of double, and the distinction matters:
   without any model at all.
 """
 
+import os
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,7 +25,13 @@ from stockscore.evidence import ArticleSentiment, Claim, NewsItem, QuarterFacts
 from stockscore.reason import make_reasoner, synthesis
 from stockscore.reason import news as news_reason
 from stockscore.reason import results as results_reason
-from stockscore.reason.base import AnthropicReasoner, OfflineReasoner, Reasoner, Tier
+from stockscore.reason.base import (
+    AnthropicReasoner,
+    GeminiReasoner,
+    OfflineReasoner,
+    Reasoner,
+    Tier,
+)
 
 
 class Shape(BaseModel):
@@ -97,6 +105,9 @@ def test_the_stub_satisfies_the_protocol():
     # Protocol is structural: no `implements` clause, and this is the check.
     assert isinstance(StubReasoner(), Reasoner)
     assert isinstance(OfflineReasoner(), Reasoner)
+    assert isinstance(
+        GeminiReasoner(client=FakeGemini(None), cheap_model="c", strong_model="s"), Reasoner
+    )
 
 
 # --------------------------------------------------------------------------
@@ -187,6 +198,204 @@ def test_a_live_reasoner_with_no_key_defers_to_the_sdk(monkeypatch):
 
 
 # --------------------------------------------------------------------------
+# GeminiReasoner — the same degradation contract, a different SDK
+# --------------------------------------------------------------------------
+
+
+class _GenFinish:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _GenCandidate:
+    def __init__(self, finish: str = "STOP") -> None:
+        self.finish_reason = _GenFinish(finish)
+
+
+class _GenResponse:
+    def __init__(
+        self,
+        parsed: Any = None,
+        *,
+        finish: str = "STOP",
+        candidates: list[_GenCandidate] | None = None,
+        block_reason: Any = None,
+    ) -> None:
+        self.parsed = parsed
+        self.candidates = candidates if candidates is not None else [_GenCandidate(finish)]
+        self.prompt_feedback = SimpleNamespace(block_reason=block_reason)
+
+
+class _Generate:
+    def __init__(self, outcome: Any) -> None:
+        self._outcome = outcome
+        self.calls: list[dict[str, Any]] = []
+
+    def generate_content(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        outcome = self._outcome() if callable(self._outcome) else self._outcome
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class FakeGemini:
+    """The two attributes `GeminiReasoner` actually touches."""
+
+    def __init__(self, outcome: Any) -> None:
+        self.models = _Generate(outcome)
+
+
+def gemini_with(outcome: Any) -> tuple[GeminiReasoner, FakeGemini]:
+    client = FakeGemini(outcome)
+    return (
+        GeminiReasoner(
+            client=client, cheap_model="gemini-cheap-id", strong_model="gemini-strong-id"
+        ),
+        client,
+    )
+
+
+class _Flaky:
+    """Raises `error` on the first call, then returns `then` — for retry tests."""
+
+    def __init__(self, error: Exception, then: Any) -> None:
+        self.error = error
+        self.then = then
+        self.calls = 0
+
+    def __call__(self) -> Any:
+        self.calls += 1
+        if self.calls == 1:
+            raise self.error
+        return self.then
+
+
+def test_gemini_a_valid_response_comes_back_as_the_schema():
+    reasoner, _ = gemini_with(_GenResponse(Shape(value=2.0, label="ok")))
+    result = reasoner.structured(system="s", prompt="p", schema=Shape)
+    assert result == Shape(value=2.0, label="ok")
+    assert reasoner.errors == []
+
+
+def test_gemini_the_tier_selects_the_model():
+    reasoner, client = gemini_with(_GenResponse(Shape(value=1.0, label="x")))
+    reasoner.structured(system="s", prompt="p", schema=Shape, tier=Tier.CHEAP)
+    reasoner.structured(system="s", prompt="p", schema=Shape, tier=Tier.STRONG)
+    assert [call["model"] for call in client.models.calls] == [
+        "gemini-cheap-id",
+        "gemini-strong-id",
+    ]
+
+
+def test_gemini_the_schema_is_enforced_by_the_api_not_prompted_for():
+    reasoner, client = gemini_with(_GenResponse(Shape(value=1.0, label="x")))
+    reasoner.structured(system="s", prompt="p", schema=Shape)
+    config = client.models.calls[0]["config"]
+    assert config["response_schema"] is Shape
+    assert config["response_mime_type"] == "application/json"
+
+
+def test_gemini_a_safety_block_is_none_not_a_crash():
+    reasoner, _ = gemini_with(_GenResponse(None, finish="SAFETY"))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "blocked" in reasoner.errors[0]
+
+
+def test_gemini_a_truncated_response_is_rejected_rather_than_half_used():
+    reasoner, _ = gemini_with(_GenResponse(Shape(value=1.0, label="x"), finish="MAX_TOKENS"))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "truncated" in reasoner.errors[0]
+
+
+def test_gemini_an_empty_candidate_list_is_a_gate_block_not_an_empty_object():
+    reasoner, _ = gemini_with(_GenResponse(None, candidates=[], block_reason="BLOCKED"))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "no candidates" in reasoner.errors[0]
+
+
+def test_gemini_a_transport_failure_degrades_the_dimension():
+    reasoner, _ = gemini_with(ConnectionError("connection reset"))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "ConnectionError" in reasoner.errors[0]
+
+
+# --- retry / backoff on the transient 429/503 capacity failures ----------
+
+
+def test_gemini_retries_a_429_then_succeeds():
+    from google.genai import errors
+
+    sleeps: list[float] = []
+    flaky = _Flaky(errors.ClientError(429, {}), _GenResponse(Shape(value=1.0, label="x")))
+    client = FakeGemini(flaky)
+    reasoner = GeminiReasoner(
+        client=client,
+        cheap_model="c",
+        strong_model="s",
+        retry_base=1.0,
+        sleep=sleeps.append,
+    )
+    result = reasoner.structured(system="s", prompt="p", schema=Shape)
+    assert result == Shape(value=1.0, label="x")
+    assert len(client.models.calls) == 2
+    assert sleeps == [1.0]
+    assert reasoner.errors == []
+
+
+def test_gemini_retries_a_503_then_succeeds():
+    from google.genai import errors
+
+    sleeps: list[float] = []
+    flaky = _Flaky(errors.ServerError(503, {}), _GenResponse(Shape(value=1.0, label="x")))
+    client = FakeGemini(flaky)
+    reasoner = GeminiReasoner(
+        client=client,
+        cheap_model="c",
+        strong_model="s",
+        retry_base=1.0,
+        sleep=sleeps.append,
+    )
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) == Shape(
+        value=1.0, label="x"
+    )
+    assert reasoner.errors == []
+
+
+def test_gemini_does_not_retry_a_non_retryable_error():
+    sleeps: list[float] = []
+    client = FakeGemini(ConnectionError("boom"))
+    reasoner = GeminiReasoner(
+        client=client,
+        cheap_model="c",
+        strong_model="s",
+        retry_base=1.0,
+        sleep=sleeps.append,
+    )
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert sleeps == []
+    assert "ConnectionError" in reasoner.errors[0]
+
+
+def test_gemini_gives_up_after_retries_and_notes_the_failure():
+    from google.genai import errors
+
+    sleeps: list[float] = []
+    client = FakeGemini(_Flaky(errors.ClientError(429, {}), errors.ClientError(429, {})))
+    reasoner = GeminiReasoner(
+        client=client,
+        cheap_model="c",
+        strong_model="s",
+        max_retries=1,
+        retry_base=1.0,
+        sleep=sleeps.append,
+    )
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert sleeps == [1.0]
+    assert "429" in reasoner.errors[0]
+
+
+# --------------------------------------------------------------------------
 # OfflineReasoner and the factory
 # --------------------------------------------------------------------------
 
@@ -205,6 +414,60 @@ class _SDKClient(FakeAnthropic):
         self.api_key = api_key
         self.auth_token = auth_token
         self.credentials = credentials
+
+
+class _GenSDKClient:
+    """A stand-in for `google.genai.Client` that fails the way the real one does.
+
+    Verified against google-genai 2.18.1: the real client raises `ValueError`
+    at CONSTRUCTION when it can resolve no key — from the `api_key` argument,
+    `GOOGLE_API_KEY` or `GEMINI_API_KEY` — unlike the Anthropic client, which
+    defers that to the first request. The factory relies on that behaviour for
+    its offline fallback, so a double that is easier on the caller than the SDK
+    is a test that passes while the feature is broken.
+    """
+
+    def __init__(self, api_key=None, **_kw: object) -> None:
+        if not (
+            api_key
+            or os.environ.get("GOOGLE_API_KEY")
+            or os.environ.get("GEMINI_API_KEY")
+        ):
+            raise ValueError("No API key was provided. Please pass a valid API key.")
+        self.models = None
+
+
+def test_the_gemini_factory_uses_the_live_adapter_for_a_key(monkeypatch):
+    monkeypatch.setattr("google.genai.Client", lambda **kw: _GenSDKClient(**kw))
+    cfg = Settings(gemini_api_key="g-test", reason_source="gemini")
+    reasoner = make_reasoner(cfg)
+    assert reasoner.name == "gemini"
+    assert reasoner._models[Tier.CHEAP] == "gemini-3.6-flash"
+    assert reasoner._models[Tier.STRONG] == "gemini-3.6-flash"
+
+
+def test_the_gemini_factory_goes_offline_without_credentials(monkeypatch):
+    # The SDK raises at construction, so the try/except IS the credential check
+    # and the note carries the SDK's own message.
+    monkeypatch.setattr("google.genai.Client", lambda **kw: _GenSDKClient(**kw))
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    reasoner = make_reasoner(Settings(gemini_api_key=None, reason_source="gemini"))
+    assert reasoner.name == "offline"
+    assert "No API key was provided" in reasoner.note
+
+
+def test_the_gemini_factory_resolves_googles_own_env_vars(monkeypatch):
+    """Both of them — and via the SDK, not a guard of ours.
+
+    google-genai reads GOOGLE_API_KEY *and* GEMINI_API_KEY. A hand-written guard
+    listing only one silently sends a perfectly authenticated user offline, so
+    the factory delegates the whole question to the SDK.
+    """
+    monkeypatch.setattr("google.genai.Client", lambda **kw: _GenSDKClient(**kw))
+    monkeypatch.setenv("GEMINI_API_KEY", "g-env")
+    cfg = Settings(gemini_api_key=None, reason_source="gemini")
+    assert make_reasoner(cfg).name == "gemini"
 
 
 def test_the_factory_goes_offline_when_the_sdk_resolves_no_credentials(monkeypatch):
@@ -241,6 +504,7 @@ def test_the_configured_models_reach_the_adapter(monkeypatch):
         anthropic_api_key="sk-ant-test",
         llm_cheap_model="cheap-x",
         llm_strong_model="strong-y",
+        reason_source="anthropic",
     )
     reasoner = make_reasoner(cfg)
     assert reasoner._models[Tier.CHEAP] == "cheap-x"

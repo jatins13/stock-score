@@ -11,7 +11,7 @@ from stockscore.reason.base import Reasoner
 
 
 def make_reasoner(cfg: Settings | None = None) -> Reasoner:
-    """The configured provider — "anthropic" (default) or "offline".
+    """The configured provider — "anthropic", "gemini" or "offline".
 
     A missing key is NOT fatal, unlike a missing market feed: three of nine
     dimensions come from the reasoning plane, and a numbers-only report is
@@ -20,19 +20,43 @@ def make_reasoner(cfg: Settings | None = None) -> Reasoner:
 
     The subtlety worth knowing: **an unset key does not mean no credentials.**
     The Anthropic SDK also resolves `ANTHROPIC_AUTH_TOKEN` and an `ant auth
-    login` OAuth profile from `~/.config/anthropic/`, so a bare `Anthropic()`
-    can be perfectly authenticated with `ANTHROPIC_API_KEY` empty. Routing
-    straight to offline on a falsy setting would silently disable the reasoning
-    plane for that user, then print a note claiming no key is configured.
+    login` OAuth profile from `~/.config/anthropic/`, and the Gemini SDK reads
+    `GOOGLE_API_KEY` and `GEMINI_API_KEY` from the environment, so a bare
+    constructor call can be perfectly authenticated with the dedicated env var
+    empty. Routing straight to offline on a falsy setting would silently
+    disable the reasoning plane for that user, then print a note claiming no
+    key is configured.
 
-    So the check is made by the SDK, not by us: build the client, let it resolve
-    whatever it can, and ask it what it found. The SDK does not raise on missing
-    credentials at construction — it raises on the first request — so without
-    this probe an unauthenticated run would make one doomed call per phase and
-    report three transport errors instead of one honest "offline".
+    So the check is made by the SDK, not by us, and each SDK dictates the
+    shape of the probe: Anthropic's client resolves credentials lazily, so we
+    build it and ask what it found; Gemini's client raises `ValueError` at
+    construction when it can resolve no key, so there the try/except IS the
+    check and the note carries the SDK's own message.
     """
     cfg = cfg or settings()
-    from stockscore.reason.base import AnthropicReasoner, OfflineReasoner
+    from stockscore.reason.base import AnthropicReasoner, GeminiReasoner, OfflineReasoner
+
+    if cfg.reason_source == "gemini":
+        # Gemini needs no credential probe of our own: unlike the Anthropic
+        # client, this one raises ValueError at CONSTRUCTION when it can
+        # resolve no key, so the try/except is already the honest check and the
+        # message is the SDK's own. Do not re-implement its env-var resolution
+        # here — it reads both GOOGLE_API_KEY and GEMINI_API_KEY, and a
+        # hand-written guard listing one of them silently sends a perfectly
+        # authenticated user offline.
+        try:
+            import google.genai as genai
+
+            client = (
+                genai.Client(api_key=cfg.gemini_api_key) if cfg.gemini_api_key else genai.Client()
+            )
+        except Exception as exc:  # SDK missing, or no key it can resolve
+            return OfflineReasoner(f"{type(exc).__name__}: {exc}")
+        return GeminiReasoner(
+            client=client,
+            cheap_model=cfg.gemini_cheap_model,
+            strong_model=cfg.gemini_strong_model,
+        )
 
     if cfg.reason_source != "anthropic":
         return OfflineReasoner(f"reason_source={cfg.reason_source}")

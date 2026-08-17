@@ -32,6 +32,10 @@ dependencies = [
     # news + LLM (build-plan Steps 3-4)
     "requests>=2.32",
     "anthropic>=0.40",
+    # second reasoning provider; optional at runtime (a missing SDK degrades to
+    # OfflineReasoner in reason/__init__.py), listed for the same reason
+    # kiteconnect is — a fresh install should be able to reach every seam.
+    "google-genai>=2.0",
     "pdfplumber>=0.11",
     # config
     "pyyaml>=6.0",

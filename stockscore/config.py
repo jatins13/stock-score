@@ -46,15 +46,23 @@ class Settings(BaseSettings):
     #: `freshness_days.news` so the window and the staleness badge agree.
     news_window_days: int = 30
 
-    #: Reasoning plane: "anthropic" (live) or "offline" (deterministic stub).
-    #: Same shape as market_source/news_source — the pipeline never learns
-    #: which provider it is talking to (doc 3 §06).
+    #: Reasoning plane: "anthropic", "gemini" (live) or "offline"
+    #: (deterministic stub). Same shape as market_source/news_source — the
+    #: pipeline never learns which provider it is talking to (doc 3 §06).
     reason_source: str = "anthropic"
     anthropic_api_key: str | None = None
+    gemini_api_key: str | None = None
     #: doc 2 C8 — cheap model extracts, strong model synthesises. This is the
-    #: entire cost-control strategy, so it is two settings, not one.
+    #: entire cost-control strategy, so it is two settings per provider, not
+    #: one. Model IDs are provider-specific (claude-* vs gemini-*), so each
+    #: provider names its own rather than the factory guessing.
     llm_cheap_model: str = "claude-haiku-4-5"
     llm_strong_model: str = "claude-opus-5"
+    gemini_cheap_model: str = "gemini-3.6-flash"
+    #: Default is a flash model because gemini-3.1-pro-preview is paid-only
+    #: (free tier quota is 0). On a paid key, set GEMINI_STRONG_MODEL=gemini-3.1-pro-preview
+    #: to buy back the cheap/strong split that doc 2 C8 wants.
+    gemini_strong_model: str = "gemini-3.6-flash"
 
     scoring_yaml: Path = DEFAULT_SCORING_YAML
     report_dir: Path = PROJECT_ROOT / "out"
@@ -71,6 +79,7 @@ class Settings(BaseSettings):
             "RELIANCE.NS": ["ONGC.NS", "IOC.NS", "BPCL.NS", "GAIL.NS"],
             "TCS.NS": ["INFY.NS", "WIPRO.NS", "HCLTECH.NS", "TECHM.NS"],
             "HDFCBANK.NS": ["ICICIBANK.NS", "KOTAKBANK.NS", "AXISBANK.NS", "SBIN.NS"],
+            "BEL.NS": ["HAL.NS", "BDL.NS", "MAZDOCK.NS", "COCHINSHIP.NS"],
         }
     )
 
@@ -82,6 +91,7 @@ class Settings(BaseSettings):
             "RELIANCE.NS": "Reliance Industries",
             "TCS.NS": "Tata Consultancy Services",
             "HDFCBANK.NS": "HDFC Bank",
+            "BEL.NS": "Bharat Electronics",
         }
     )
 

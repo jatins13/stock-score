@@ -20,6 +20,8 @@ signature is the equivalent of `<T extends Contract> T call(Class<T>)` — the
 caller passes the class and gets that type back, checked statically.
 """
 
+import time
+from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, Protocol, TypeVar, runtime_checkable
 
@@ -120,6 +122,116 @@ class AnthropicReasoner:
             self.errors.append(f"{schema.__name__} via {model}: output truncated at max_tokens")
             return None
         return response.parsed_output
+
+
+class GeminiReasoner:
+    """The Gemini provider. Implements `Reasoner` structurally.
+
+    Uses the SDK's structured output (`response_schema` + `response_mime_type`)
+    the same way `AnthropicReasoner` uses `messages.parse`: the API enforces the
+    schema and the SDK hands back a validated instance, so C7's "fails loudly at
+    the boundary" is the default rather than something we remember to do.
+
+    `google.genai` is imported lazily so the data plane still runs with the SDK
+    uninstalled — the same property that keeps week 1 LLM-free.
+    """
+
+    name = "gemini"
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        cheap_model: str,
+        strong_model: str,
+        max_tokens: int = 8192,
+        max_retries: int = 3,
+        retry_base: float = 2.0,
+        sleep: Callable[[float], None] | None = None,
+        client: Any | None = None,
+    ) -> None:
+        if client is None:
+            import google.genai as genai
+
+            # api_key=None is not "no credentials" here either: the SDK also
+            # resolves GOOGLE_API_KEY. Passing None through lets an env-var
+            # user work without duplicating the key in .env.
+            client = genai.Client(api_key=api_key)
+        self._client = client
+        self._models = {Tier.CHEAP: cheap_model, Tier.STRONG: strong_model}
+        self._max_tokens = max_tokens
+        self._max_retries = max_retries
+        self._retry_base = retry_base
+        self._sleep = sleep or time.sleep
+        self.errors: list[str] = []
+
+    def structured(
+        self, *, system: str, prompt: str, schema: type[T], tier: Tier = Tier.CHEAP
+    ) -> T | None:
+        model = self._models[tier]
+        for attempt in range(self._max_retries + 1):
+            try:
+                response = self._client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config={
+                        "system_instruction": system,
+                        "response_mime_type": "application/json",
+                        "response_schema": schema,
+                        "max_output_tokens": self._max_tokens,
+                    },
+                )
+                break
+            except Exception as exc:
+                # Free-tier 429/503 spikes are transient: back off and retry.
+                # Everything else is a real failure and degrades immediately.
+                if attempt < self._max_retries and _is_retryable(exc):
+                    self._sleep(self._retry_base * 2**attempt)
+                    continue
+                self.errors.append(f"{schema.__name__} via {model}: {type(exc).__name__}: {exc}")
+                return None
+
+        # candidates is empty when the request was blocked at the gate
+        # (prompt_feedback), and `parsed` is None when the content could not be
+        # validated against the schema — both are None-with-a-note, never a
+        # half-object treated as a whole one.
+        if not response.candidates:
+            reason = getattr(response.prompt_feedback, "block_reason", None)
+            block = f" ({reason})" if reason else ""
+            self.errors.append(f"{schema.__name__} via {model}: no candidates returned{block}")
+            return None
+
+        finish = response.candidates[0].finish_reason
+        if finish.name in {
+            "SAFETY",
+            "PROHIBITED_CONTENT",
+            "BLOCKLIST",
+            "RECITATION",
+            "IMAGE_SAFETY",
+            "IMAGE_PROHIBITED_CONTENT",
+        }:
+            self.errors.append(f"{schema.__name__} via {model}: blocked ({finish.name})")
+            return None
+        if finish.name == "MAX_TOKENS":
+            self.errors.append(f"{schema.__name__} via {model}: output truncated at max_tokens")
+            return None
+        return response.parsed
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """True for the transient capacity failures the free tier is prone to.
+
+    The SDK raises `ClientError`/`ServerError` carrying a numeric `code` and a
+    `status` string. Everything else — auth, validation, transport — is a real
+    failure and must degrade immediately, not burn retries.
+    """
+    try:
+        from google.genai import errors
+    except ImportError:  # data plane still runs without the SDK installed
+        return False
+    if isinstance(exc, (errors.ClientError, errors.ServerError)):
+        return exc.code in (429, 503) or exc.status in {"RESOURCE_EXHAUSTED", "UNAVAILABLE"}
+    return False
 
 
 class OfflineReasoner:
