@@ -173,21 +173,33 @@ _BANNER = (
     "reload.</p>"
 )
 
+#: Only what the shell adds. Everything else — the palette, the tables, the
+#: status panels — is inherited from `report.CSS`, so the page and the report it
+#: frames cannot drift apart into two different-looking dark themes.
 _PAGE_CSS = """
-body { max-width: 820px; }
-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 22px 0 6px; }
-input[type=text] { flex: 1; min-width: 220px; font: inherit; padding: 9px 12px;
-                   border: 1px solid var(--line); border-radius: 6px; }
-button { font: inherit; font-weight: 600; padding: 9px 20px; border: 0; border-radius: 6px;
-         background: #0969da; color: #fff; cursor: pointer; }
-button:disabled { background: #8c959f; cursor: progress; }
-label.force { color: #656d76; font-size: 13px; }
-td .k { font-size: 11px; color: #656d76; }
+body { max-width: 880px; }
+form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+       background: var(--surface); border: 1px solid var(--edge); border-radius: 12px;
+       padding: 14px 16px; margin: 22px 0 6px; }
+input[type=text] { flex: 1; min-width: 220px; font: inherit; padding: 10px 13px;
+                   color: var(--ink); background: var(--plane);
+                   border: 1px solid var(--edge); border-radius: 8px; }
+input[type=text]::placeholder { color: var(--muted); }
+input[type=text]:focus { outline: none; border-color: var(--accent); }
+button { font: inherit; font-weight: 600; padding: 10px 22px; border: 0; border-radius: 8px;
+         background: var(--accent); color: #fff; cursor: pointer; }
+button:hover { filter: brightness(1.1); }
+button:disabled { background: var(--raised); color: var(--muted); cursor: progress; }
+label.force { color: var(--muted); font-size: 13px; }
+td .k { font-size: 11px; color: var(--muted); }
 #out:empty { display: none; }
-iframe { width: 100%; height: 78vh; border: 1px solid var(--line); border-radius: 8px;
-         margin-top: 14px; background: #fff; }
-.ok { background: #dafbe1; border: 1px solid #1a7f37; border-radius: 6px;
-      padding: 10px 14px; margin: 16px 0; font-size: 13px; }
+/* The report inside is its own dark document; the surface behind it matters
+   only for the moment before it paints. */
+iframe { width: 100%; height: 80vh; border: 1px solid var(--edge); border-radius: 12px;
+         margin-top: 14px; background: var(--plane); }
+.ok { background: rgba(12,163,12,.09); border: 1px solid rgba(12,163,12,.32);
+      border-left: 3px solid var(--good); border-radius: 10px;
+      padding: 12px 16px; margin: 16px 0; font-size: 13px; }
 """
 
 _SCRIPT = """

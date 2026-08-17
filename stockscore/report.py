@@ -38,6 +38,15 @@ from stockscore.evidence import (
     Verdict,
 )
 
+#: The handful of palette steps the matplotlib fallback needs. Duplicated from
+#: the CSS custom properties above rather than parsed out of them — two
+#: renderers, one palette, and a regex over a stylesheet to keep them in sync
+#: would be worse than the four lines it saves.
+SURFACE = "#1a1a19"
+GRIDLINE = "#2c2c2a"
+MUTED = "#898781"
+ACCENT = "#3987e5"
+
 _BADGE = {
     Freshness.FRESH: ("●", "fresh"),
     Freshness.STALE: ("◐", "stale"),
@@ -57,67 +66,142 @@ _TITLES = {
 }
 
 CSS = """
-:root { --fresh:#1a7f37; --stale:#9a6700; --missing:#6e7781; --line:#d8dee4; }
+/* Dark by design, not by inversion. Every value below is a step from the
+   validated dark palette in the dataviz reference: the surfaces and inks are
+   its chart-chrome rows, and the four status colours are its fixed status
+   palette rather than four greens somebody liked. The one place taste was
+   overruled by measurement is the candle pair — see UP/DOWN in CHART_JS. */
+:root {
+  color-scheme: dark;
+  --plane:#0d0d0d;      /* page */
+  --surface:#1a1a19;    /* cards, and the chart surface the palette validates */
+  --raised:#232322;     /* stat tiles inside a card */
+  --ink:#ffffff;
+  --ink-2:#c3c2b7;
+  --muted:#898781;      /* axis, labels, anything recessive */
+  --line:#2c2c2a;       /* hairline rules */
+  --edge:rgba(255,255,255,.10);
+  --accent:#3987e5;
+  --good:#0ca30c; --warning:#fab219; --critical:#d03b3b;
+  --up:#199e70; --down:#d95926;
+  /* the freshness badges ARE status, so they take status colours */
+  --fresh:var(--good); --stale:var(--warning); --missing:var(--muted);
+}
 * { box-sizing: border-box; }
-body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-       margin: 0; padding: 32px; color: #1f2328; max-width: 900px; }
-h1 { font-size: 26px; margin: 0 0 2px; }
-h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em;
-     margin: 32px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-.sub { color: #656d76; margin: 0 0 24px; }
-.badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px;
-         margin-left: 10px; vertical-align: middle; }
-.badge.fresh   { color: var(--fresh);   background: #dafbe1; }
-.badge.stale   { color: var(--stale);   background: #fff8c5; }
-.badge.missing { color: var(--missing); background: #f0f2f4; }
-.empty { color: var(--missing); font-style: italic; padding: 8px 0; }
-table { border-collapse: collapse; width: 100%; font-size: 14px; }
-th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line); }
-th:first-child, td:first-child { text-align: left; }
-th { font-weight: 600; color: #656d76; font-size: 12px; text-transform: uppercase; }
-tr.target { background: #f6f8fa; font-weight: 600; }
-img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-.cell { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
-.cell .k { font-size: 11px; color: #656d76; text-transform: uppercase; }
-.cell .v { font-size: 18px; font-variant-numeric: tabular-nums; }
-.foot { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--line);
-        color: #656d76; font-size: 12px; }
-.warn { background: #fff8c5; border: 1px solid #d4a72c; border-radius: 6px;
-        padding: 10px 14px; margin: 16px 0; font-size: 13px; }
-.alarm { background: #ffebe9; border: 1px solid #cf222e; border-radius: 6px;
-         padding: 10px 14px; margin: 16px 0; font-size: 13px; }
-.verdict { display: flex; align-items: center; gap: 18px; border: 1px solid var(--line);
-           border-radius: 8px; padding: 14px 18px; margin: 18px 0; }
-.band { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-.band small { font-size: 15px; font-weight: 500; color: #656d76; }
-.bars { flex: 1; display: grid; grid-template-columns: 128px 1fr 52px; gap: 3px 10px;
-        align-items: center; font-size: 12px; }
-.bar { background: #eaeef2; border-radius: 3px; height: 9px; overflow: hidden; }
-.bar span { display: block; height: 100%; background: #0969da; }
-.bar span.low { background: #cf222e; }
-.bar span.mid { background: #9a6700; }
-.wt { color: #656d76; text-align: right; font-variant-numeric: tabular-nums; }
-blockquote { margin: 0 0 14px; padding: 0 0 0 14px; border-left: 3px solid var(--line); }
-.cites { font-size: 11px; color: #656d76; font-family: ui-monospace, monospace; }
-ul.claims { padding-left: 18px; }
-ul.claims li { margin-bottom: 7px; }
+/* Load-bearing, not boilerplate. `hidden` is only `display:none` from the UA
+   stylesheet, so ANY class rule setting display beats it — and `.controls` sets
+   flex while `canvas` sets block. Without this line the no-JS reader gets live
+   buttons that do nothing above an empty 400px canvas, which is the one
+   rendering nobody would ever see in normal use. */
+[hidden] { display: none !important; }
+body { font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+       margin: 0 auto; padding: 44px 24px 56px; max-width: 960px;
+       color: var(--ink); background: var(--plane);
+       -webkit-font-smoothing: antialiased; }
+h1 { font-size: 30px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 4px; }
+h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em;
+     color: var(--ink-2); margin: 22px 0 8px; }
+.sub { color: var(--muted); font-size: 13.5px; margin: 0 0 26px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+input, button { accent-color: var(--accent); }
+
+/* one card per dimension, so a section's boundaries are visible even when its
+   body is a single line of "no data" */
+section.dim { background: var(--surface); border: 1px solid var(--edge);
+              border-radius: 12px; padding: 17px 20px 20px; margin: 14px 0; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+     color: var(--ink-2); font-weight: 600; margin: 0 0 15px; padding-bottom: 11px;
+     border-bottom: 1px solid var(--line);
+     display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.badge { font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+         letter-spacing: 0; text-transform: none; border: 1px solid transparent;
+         white-space: nowrap; }
+.badge.fresh   { color: var(--good);     background: rgba(12,163,12,.12);
+                 border-color: rgba(12,163,12,.30); }
+.badge.stale   { color: var(--warning);  background: rgba(250,178,25,.12);
+                 border-color: rgba(250,178,25,.30); }
+.badge.missing { color: var(--muted);    background: rgba(137,135,129,.12);
+                 border-color: rgba(137,135,129,.28); }
+.empty { color: var(--muted); font-style: italic; padding: 4px 0; }
+
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--line);
+         font-variant-numeric: tabular-nums; }
+th { font-weight: 600; color: var(--muted); font-size: 10.5px; letter-spacing: .07em;
+     text-transform: uppercase; }
+th:first-child, td:first-child { text-align: left; font-variant-numeric: normal; }
+tbody tr:last-child td { border-bottom: 0; }
+tr.target { background: rgba(57,135,229,.10); font-weight: 600; }
+tr.target td:first-child { box-shadow: inset 2px 0 var(--accent); }
+td small { color: var(--muted); font-weight: 400; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 10px; }
+.cell { background: var(--raised); border: 1px solid var(--edge); border-radius: 10px;
+        padding: 11px 13px; }
+.cell .k { font-size: 10.5px; color: var(--muted); text-transform: uppercase;
+           letter-spacing: .07em; }
+.cell .v { font-size: 19px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+img { width: 100%; border: 1px solid var(--edge); border-radius: 8px; }
+.foot { margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line);
+        color: var(--muted); font-size: 11.5px; line-height: 1.7; }
+
+/* Status panels. Tint + a 3px rail rather than a full-strength fill: the point
+   is to be findable while scrolling, not to shout over the numbers. */
+.warn, .alarm { border-radius: 10px; padding: 12px 16px; margin: 16px 0; font-size: 13px;
+                border: 1px solid; border-left-width: 3px; }
+.warn  { background: rgba(250,178,25,.07); border-color: rgba(250,178,25,.30);
+         border-left-color: var(--warning); }
+.alarm { background: rgba(208,59,59,.08); border-color: rgba(208,59,59,.32);
+         border-left-color: var(--critical); }
+.warn ul, .alarm ul { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); }
+
+.verdict { display: flex; align-items: center; gap: 26px; flex-wrap: wrap;
+           background: var(--surface); border: 1px solid var(--edge);
+           border-radius: 14px; padding: 20px 24px; margin: 20px 0 10px; }
+.band { font-size: 48px; font-weight: 700; line-height: 1;
+        font-variant-numeric: tabular-nums; }
+.band small { font-size: 15px; font-weight: 500; color: var(--muted); }
+.bars { flex: 1; min-width: 320px; display: grid;
+        grid-template-columns: 124px 1fr 40px 44px; gap: 6px 12px;
+        align-items: center; font-size: 12px; color: var(--ink-2); }
+.bar { background: rgba(255,255,255,.07); border-radius: 999px; height: 8px; overflow: hidden; }
+/* length is the encoding; colour only restates it, and the number beside it
+   means neither has to be read alone */
+.bar span { display: block; height: 100%; border-radius: 999px; background: var(--good); }
+.bar span.low { background: var(--critical); }
+.bar span.mid { background: var(--warning); }
+.val { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+.wt { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+
+blockquote { margin: 0 0 16px; padding: 2px 0 2px 16px; font-size: 16px;
+             border-left: 3px solid var(--accent); }
+.cites { font-size: 10.5px; color: var(--muted); font-family: ui-monospace, monospace;
+         margin-top: 5px; }
+ul.claims { padding-left: 18px; margin: 0; }
+ul.claims li { margin-bottom: 10px; }
 .sent { font-weight: 600; }
-.sent.positive { color: var(--fresh); }
-.sent.negative { color: #cf222e; }
-.sent.neutral { color: var(--missing); }
-.chart { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px 4px; }
-.controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 8px; }
+.sent.positive { color: var(--up); }
+.sent.negative { color: var(--down); }
+.sent.neutral  { color: var(--muted); }
+
+.chart { margin-top: 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+            margin-bottom: 10px; }
 .controls .set { display: flex; gap: 4px; }
-.controls .lbl { font-size: 11px; color: #656d76; text-transform: uppercase; }
-.controls button { font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer;
-                   border: 1px solid var(--line); background: #fff; border-radius: 5px;
-                   color: #656d76; }
-.controls button[aria-pressed="true"] { background: #0969da; border-color: #0969da; color: #fff; }
-.readout { font-size: 12px; color: #656d76; font-variant-numeric: tabular-nums;
+.controls .lbl { font-size: 10.5px; color: var(--muted); text-transform: uppercase;
+                 letter-spacing: .07em; }
+.controls button { font: inherit; font-size: 12px; padding: 4px 11px; cursor: pointer;
+                   border: 1px solid var(--edge); background: transparent;
+                   color: var(--ink-2); border-radius: 7px; }
+.controls button:hover { border-color: var(--muted); color: var(--ink); }
+.controls button[aria-pressed="true"] { background: var(--accent);
+                                        border-color: var(--accent); color: #fff; }
+.readout { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums;
            min-height: 18px; margin-left: auto; }
-.readout b { color: #1f2328; font-weight: 600; }
-canvas { width: 100%; height: 380px; display: block; }
+.readout b { color: var(--ink); font-weight: 600; }
+canvas { width: 100%; height: 400px; display: block; }
 """
 
 
@@ -142,18 +226,26 @@ def price_chart_png(ev: EvidenceStore) -> str | None:
     fig, (ax_price, ax_vol) = plt.subplots(
         2, 1, figsize=(10, 5), sharex=True, height_ratios=[3, 1], constrained_layout=True
     )
-    ax_price.plot(dates, closes, linewidth=1.2, color="#0969da")
+    # Same tokens as the CSS, because this image lands on the same dark card.
+    # A default-white matplotlib figure on that surface is a lightbox in the
+    # middle of the page — and it is the *fallback*, so it is exactly the
+    # rendering nobody would notice was broken.
+    fig.patch.set_facecolor(SURFACE)
+    ax_price.plot(dates, closes, linewidth=1.3, color=ACCENT)
     ax_price.set_ylabel(f"Close ({ev.instrument.currency})")
-    ax_price.grid(alpha=0.25)
-    ax_price.spines[["top", "right"]].set_visible(False)
-
-    ax_vol.fill_between(dates, volumes, color="#8c959f", alpha=0.5)
+    ax_vol.fill_between(dates, volumes, color=ACCENT, alpha=0.30)
     ax_vol.set_ylabel("Volume")
-    ax_vol.grid(alpha=0.25)
-    ax_vol.spines[["top", "right"]].set_visible(False)
+    for ax in (ax_price, ax_vol):
+        ax.set_facecolor(SURFACE)
+        ax.grid(color=GRIDLINE, linewidth=0.8)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.spines[["left", "bottom"]].set_color(GRIDLINE)
+        ax.tick_params(colors=MUTED, labelsize=9)
+        ax.yaxis.label.set_color(MUTED)
+        ax.yaxis.label.set_size(9)
 
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=130)
+    fig.savefig(buf, format="png", dpi=130, facecolor=SURFACE)
     plt.close(fig)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
@@ -265,8 +357,20 @@ CHART_JS = """
   var readout = document.getElementById('chart-readout');
   var png = document.getElementById('chart-png');
   var period = data.period, range = data.range;
-  var PAD = { l: 58, r: 10, t: 8, b: 20 };
-  var UP = '#1a7f37', DOWN = '#cf222e';
+  var PAD = { l: 58, r: 10, t: 8, b: 22 };
+  // Measured, not picked. The finance-default green/red fails CVD separation
+  // outright (deutan deltaE 4.1 — below even the 6-8 band that a secondary
+  // encoding may rescue). Aqua/red scores 6.5, inside that band, and the first
+  // draft used it on the strength of the hollow up-candle as the second
+  // channel. Screenshotting the default view killed that: at 1Y of dailies a
+  // body is ~4px wide, so a 1.4px outline each side leaves barely a pixel of
+  // interior and the candle reads solid. An encoding that disappears at the
+  // DEFAULT density is not an encoding. Aqua/orange passes on colour alone
+  // (deutan 9.4, normal-vision 26.5, both clear of the surface at 3:1), so the
+  // hollow body is now reinforcement where it fits rather than a load-bearing
+  // excuse for a weaker pair.
+  var UP = '#199e70', DOWN = '#d95926';
+  var SURFACE = '#1a1a19', GRID = '#2c2c2a', AXIS = '#898781';
 
   // The script is running, so the interactive chart supersedes the static one.
   // Removal happens HERE rather than the markup omitting it, so a reader with
@@ -313,7 +417,11 @@ CHART_JS = """
     if (!r.length) return;
 
     var iw = w - PAD.l - PAD.r, ih = h - PAD.t - PAD.b;
-    var ph = ih * 0.74, vy = PAD.t + ph + 8, vh = ih - ph - 8;
+    // 20px between the panes, not 8: the price axis prints its minimum at the
+    // bottom of the upper pane and the volume axis its maximum at the top of
+    // the lower one, so a tight gap sets two numbers almost touching.
+    var gap = 20;
+    var ph = ih * 0.72, vy = PAD.t + ph + gap, vh = ih - ph - gap;
     var hi = -Infinity, lo = Infinity, vmax = 0;
     r.forEach(function (b) {
       if (b[2] > hi) hi = b[2];
@@ -334,36 +442,54 @@ CHART_JS = """
     ctx.lineWidth = 1;
     for (var g = 0; g <= 4; g++) {
       var p = lo + (hi - lo) * g / 4, gy = Math.round(y(p)) + 0.5;
-      ctx.strokeStyle = '#eaeef2';
+      ctx.strokeStyle = GRID;
       ctx.beginPath();
       ctx.moveTo(PAD.l, gy);
       ctx.lineTo(PAD.l + iw, gy);
       ctx.stroke();
-      ctx.fillStyle = '#656d76';
+      ctx.fillStyle = AXIS;
       ctx.fillText(num(p), PAD.l - 6, gy);
     }
     ctx.fillText(vol(vmax), PAD.l - 6, vy + 6);
 
     r.forEach(function (b, i) {
       var up = b[4] >= b[1];
+      var colour = up ? UP : DOWN;
       var cx = Math.round(x(i)) + 0.5;
-      ctx.strokeStyle = up ? UP : DOWN;
-      ctx.fillStyle = up ? UP : DOWN;
+      ctx.strokeStyle = colour;
+      ctx.fillStyle = colour;
       ctx.beginPath();
       ctx.moveTo(cx, y(b[2]));
       ctx.lineTo(cx, y(b[3]));
       ctx.stroke();
+
       var top = y(Math.max(b[1], b[4])), bot = y(Math.min(b[1], b[4]));
-      ctx.fillRect(cx - bw / 2, top, bw, Math.max(1, bot - top));
+      var bh = Math.max(1, bot - top);
+      if (up && bw >= 3 && bh >= 3) {
+        // Hollow up-candle: the shape channel. Filled with the surface colour
+        // first so the wick does not show through the body. Below 3px there is
+        // no room for an outline, so dense views (Max at daily) fall back to
+        // solid and lean on colour alone — at 0.7px per candle the reader is
+        // seeing a price band, not individual candles, and should switch
+        // period anyway.
+        ctx.fillStyle = SURFACE;
+        ctx.fillRect(cx - bw / 2, top, bw, bh);
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(cx - bw / 2 + 0.7, top + 0.7, bw - 1.4, bh - 1.4);
+        ctx.lineWidth = 1;
+      } else {
+        ctx.fillRect(cx - bw / 2, top, bw, bh);
+      }
+
       var bar = vmax ? (b[5] / vmax) * vh : 0;
-      ctx.fillStyle = up ? 'rgba(26,127,55,.35)' : 'rgba(207,34,46,.35)';
+      ctx.fillStyle = up ? 'rgba(25,158,112,.55)' : 'rgba(217,89,38,.55)';
       ctx.fillRect(cx - bw / 2, vy + vh - bar, bw, bar);
     });
 
     var wide = period === '1mo' || r.length > 200;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillStyle = '#656d76';
+    ctx.fillStyle = AXIS;
     var every = Math.max(1, Math.round(r.length / 6));
     for (var i = 0; i < r.length; i += every) {
       ctx.fillText(label(r[i][0], wide), x(i), PAD.t + ih + 5);
@@ -439,8 +565,8 @@ def _section(ev: EvidenceStore, dimension: str, body: str) -> str:
         body = f'<p class="empty">{note}</p>'
 
     return (
-        f'<h2>{title}<span class="badge {css_class}">'
-        f"{glyph} {label}{escape(age)}</span></h2>\n{body}"
+        f'<section class="dim"><h2>{title}<span class="badge {css_class}">'
+        f"{glyph} {label}{escape(age)}</span></h2>\n{body}</section>"
     )
 
 
@@ -502,6 +628,10 @@ def _verdict_block(verdict: Verdict) -> str:
         rows += (
             f"<div>{escape(dimension)}</div>"
             f'<div class="bar"><span class="{css}" style="width:{value:.0f}%"></span></div>'
+            # the sub-score in figures as well as in bar length: a bar answers
+            # "which dimension is dragging" at a glance, and the number answers
+            # "by how much" without measuring pixels against a 100% track
+            f'<div class="val">{value:.0f}</div>'
             f'<div class="wt">{weight:.0f}%</div>'
         )
 

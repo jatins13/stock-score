@@ -130,6 +130,22 @@ def test_the_controls_start_hidden_so_they_never_show_without_their_script():
     assert '<canvas id="chart" hidden>' in html
 
 
+def test_the_stylesheet_does_not_defeat_the_hidden_attribute():
+    """`hidden` is only `display:none` from the UA stylesheet, so any class rule
+    setting display outranks it — and the chart sets `display:flex` on
+    `.controls` and `display:block` on `canvas`. Without an explicit override the
+    no-JS reader gets dead buttons above an empty canvas, and no assertion about
+    the MARKUP can catch it: the attribute is present and correct either way.
+    Found by screenshotting the page with the script stripped."""
+    css = report.CSS
+
+    assert "[hidden] { display: none !important; }" in css
+    # the rules that make the override necessary — if these ever stop setting
+    # display, this test should be revisited rather than silently kept
+    assert ".controls { display: flex" in css
+    assert "display: block" in css.split("canvas {")[1].split("}")[0]
+
+
 def test_no_price_block_means_no_chart_and_no_script():
     """A run with no bars must not ship a script that reads a payload which is
     not there."""
