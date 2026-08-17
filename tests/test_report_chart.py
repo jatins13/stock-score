@@ -155,3 +155,85 @@ def test_no_price_block_means_no_chart_and_no_script():
 
     assert "chart-data" not in html
     assert report.CHART_JS not in html
+
+
+# -- explainers ------------------------------------------------------------
+
+
+def test_every_producible_metric_has_an_explanation():
+    """A new metric must not be able to ship unexplained. Both producers are
+    checked because they are the only two things that put keys into the stat
+    grids the reader sees."""
+    from stockscore.compute.ratios import RATIO_KEYS
+    from stockscore.compute.technicals import all_technicals
+    from tests.conftest import make_frame
+
+    produced = set(RATIO_KEYS) | set(
+        all_technicals(make_frame([float(100 + i) for i in range(300)]))
+    )
+
+    assert produced <= set(report.GLOSSARY), sorted(produced - set(report.GLOSSARY))
+
+
+def test_every_scored_dimension_has_a_note():
+    from stockscore.scoring import SCORED
+
+    assert set(SCORED) <= set(report.DIMENSION_NOTES)
+
+
+def test_the_explainer_lists_only_the_metrics_on_screen():
+    """A glossary of numbers that are not rendered is noise."""
+    html = report._explainer(["pe", "rsi_14"])
+
+    assert "pe" in html and "rsi_14" in html
+    assert "debt_to_equity" not in html
+
+
+def test_a_section_with_no_explainable_keys_gets_no_glossary():
+    assert report._explainer(["last close", "day high"]) == ""
+
+
+def test_tiles_carry_their_explanation_as_a_tooltip():
+    html = report._cells({"pe": 23.8})
+
+    assert 'title="' in html
+    assert "Price ÷ last 12 months" in html
+
+
+# -- percentage formatting -------------------------------------------------
+
+
+def test_a_fraction_metric_renders_as_a_percentage():
+    assert report._fmt_metric("profit_margin", 0.066149995) == "6.61%"
+    assert report._fmt_metric("revenue_growth", 0.297) == "29.70%"
+    assert report._fmt_metric("earnings_growth", -0.224) == "-22.40%"
+
+
+def test_an_already_scaled_metric_is_not_multiplied_again():
+    """`dividendYield` arrives as 0.46 meaning 0.46%, while `profitMargins`
+    arrives as 0.066 meaning 6.6%. Treating them alike reports RELIANCE's
+    dividend yield as 46%."""
+    assert report._fmt_metric("dividend_yield", 0.46) == "0.46%"
+    assert report._fmt_metric("debt_to_equity", 36.653) == "36.65%"
+
+
+def test_metrics_that_are_not_percentages_keep_their_own_format():
+    """rsi_14 is 0..100 but is an index, not a percentage."""
+    assert report._fmt_metric("rsi_14", 55.0) == "55"
+    assert report._fmt_metric("pe", 23.806078) == "23.806"
+    assert report._fmt_metric("market_cap", 18_063_145_566_208) == "18,063,145,566,208"
+
+
+def test_a_missing_metric_is_a_dash_in_every_branch():
+    assert report._fmt_metric("profit_margin", None) == "—"
+    assert report._fmt_metric("pe", None) == "—"
+
+
+def test_the_peer_table_formats_percentages_the_same_way():
+    from stockscore.evidence import PeerRow
+
+    html = report._peer_table(
+        [PeerRow(symbol="A.NS", is_target=True, metrics={"profit_margin": 0.066})]
+    )
+
+    assert "6.60%" in html

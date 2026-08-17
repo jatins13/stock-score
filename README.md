@@ -15,7 +15,7 @@ docker compose up -d                                  # Postgres on :5433
 cp .env.example .env                                  # optional: add API keys
 ./venv/bin/python -m stockscore.run RELIANCE.NS       # writes out/*.html
 ./venv/bin/python -m stockscore.jobs.ingest_news      # the one cron
-./venv/bin/pytest                                     # 290 tests, ~5s, offline
+./venv/bin/pytest                                     # 312 tests, ~5s, offline
 ```
 
 Prefer a browser? `pip install -e ".[web]"` once, then:
@@ -72,7 +72,7 @@ stockscore/
 │   ├── market.py   yfinance    news.py   NewsData.io + an offline corpus
 │   └── kite.py     official Indian feed, same seam
 ├── compute/        pure functions. No I/O, no model, no hidden state.
-│   └── technicals.py · ratios.py · peers.py · candles.py
+│   └── technicals.py · ratios.py · peers.py · candles.py · ownership.py
 ├── reason/         every module that touches an LLM, and only these
 │   ├── base.py     Reasoner protocol; anthropic + offline adapters, two tiers
 │   ├── results.py  results PDFs → typed quarters (cheap model)
@@ -135,11 +135,22 @@ as often as you like:
 
 ## What is deliberately not built
 
-`ownership_flows` has weight in the rubric and no producer — promoter pledge and
-shareholding-pattern data is post-v1, so the dimension renormalises out and caps
-achievable confidence at 90%. The red-flag override layer that would consume it
-is complete and tested but inert. RAG, cross-source validation, an orchestration
-framework, and audit-trail infrastructure are all deferred on purpose (doc 2
-§08); `asyncio.gather` is the orchestrator and a SQL `WHERE` is the retrieval.
+`ownership_flows` now **shows** data and is still not **scored**, and the gap
+between those is deliberate. The report carries the market provider's insider
+and institutional holding percentages, with a quarter-on-quarter change once
+`ownership_snapshot` has history. But the dimension's 10 weight points were
+assigned for promoter-pledge and promoter-exit movements read from
+shareholding-pattern filings, and a holding level does not answer that: the
+provider's "insider" figure is a US-shaped directors-and-officers number that
+lands *near* a promoter stake for a family business and legitimately near zero
+for a widely-held bank, so no single anchor pair scores it fairly. Pledge data
+is absent entirely. So the weight still renormalises out, confidence is still
+capped at 90%, and the red-flag override layer is still inert — the reader
+simply gets real ownership numbers on the way. Scoring it would mean the rubric
+answering a question with a number about something else.
+
+RAG, cross-source validation, an orchestration framework, and audit-trail
+infrastructure are all deferred on purpose (doc 2 §08); `asyncio.gather` is the
+orchestrator and a SQL `WHERE` is the retrieval.
 
 Informational only — not investment advice.

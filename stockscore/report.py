@@ -18,6 +18,7 @@ embedded base64 PNG, so it is one file you can mail to yourself.
 import base64
 import io
 import json
+from collections.abc import Iterable
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -64,6 +65,104 @@ _TITLES = {
     "results": "Quarterly results",
     "news": "News & sentiment",
     "ownership_flows": "Ownership & flows",
+}
+
+#: Plain-English explanation per metric key. Presentation text, so it lives
+#: here rather than beside the arithmetic — `compute/` should not know that a
+#: reader exists.
+#:
+#: Every key `ratios.extract` and `technicals.all_technicals` can produce has an
+#: entry, and a test enforces that, so a new metric cannot ship unexplained. The
+#: wording says what the number MEANS and which direction is good; it does not
+#: say what to do about it, which would be advice rather than a legend.
+GLOSSARY: dict[str, str] = {
+    # -- valuation: what you pay -------------------------------------------
+    "pe": "Price ÷ last 12 months' earnings per share. How many years of "
+    "current profit the price represents. Lower is cheaper; meaningless when "
+    "the company is loss-making, which is why it goes missing rather than negative.",
+    "forward_pe": "The same ratio against analysts' forecast earnings instead "
+    "of reported ones. Lower than trailing P/E implies profits are expected to grow.",
+    "pb": "Price ÷ book value per share. What the market pays for each rupee of "
+    "net assets. Below 1 means the market values the company at less than its "
+    "balance sheet; normal for banks, a warning elsewhere.",
+    "ev_ebitda": "Enterprise value ÷ operating earnings. Like P/E but counts debt "
+    "and ignores tax and depreciation, so it compares companies with different "
+    "borrowing. Lower is cheaper.",
+    "market_cap": "Share price times shares outstanding — the price of the whole company.",
+    "dividend_yield": "Annual dividend ÷ price. The cash return from holding, "
+    "before any change in the share price.",
+    # -- fundamentals: what you get ----------------------------------------
+    "roe": "Return on equity: profit ÷ shareholders' funds. How hard the "
+    "owners' capital works. Higher is better; sustained 15%+ is strong.",
+    "profit_margin": "Net profit ÷ revenue. What survives of each rupee of sales "
+    "after every cost, including tax and interest.",
+    "operating_margin": "Operating profit ÷ revenue — the same idea before "
+    "interest and tax, so it reflects the business rather than its financing.",
+    "revenue_growth": "Change in sales against the same period a year earlier.",
+    "earnings_growth": "Change in profit against the same period a year earlier. "
+    "Diverging from revenue growth means margins moved.",
+    "debt_to_equity": "Borrowings ÷ shareholders' funds, as a percentage. "
+    "Leverage: it amplifies returns in good years and losses in bad ones. "
+    "Lower is safer; what counts as high is industry-specific.",
+    "current_ratio": "Short-term assets ÷ short-term liabilities. Above 1 means "
+    "the next year's bills are covered by assets already on hand.",
+    # -- technicals: what the price has been doing --------------------------
+    "sma_50": "Average closing price of the last 50 trading days — the "
+    "medium-term trend with daily noise removed.",
+    "sma_200": "Average close of the last 200 trading days. The conventional "
+    "line between a long-term uptrend and downtrend: price above it is the "
+    "first, below it the second.",
+    "ema_20": "A 20-day average that weights recent days more heavily, so it "
+    "turns sooner than a simple average.",
+    "rsi_14": "Relative strength index, 0-100: how much of the last 14 days' "
+    "movement was upward. Above 70 is conventionally overbought, below 30 "
+    "oversold — a measure of stretch, not of value.",
+    "macd": "The gap between a fast and a slow moving average. Positive means "
+    "short-term momentum is running ahead of long-term.",
+    "macd_signal": "A smoothed version of MACD. Crossings between the two are "
+    "the signal traders watch.",
+    "macd_hist": "MACD minus its signal line. Positive and rising means "
+    "upward momentum is still building; shrinking means it is fading.",
+    "bb_upper": "Two standard deviations above the 20-day average. Price rarely "
+    "sits above it for long.",
+    "bb_lower": "Two standard deviations below the 20-day average — the same "
+    "boundary underneath.",
+    "atr_14": "Average true range: the typical daily price swing over 14 days, "
+    "in rupees. A volatility measure, with no direction in it.",
+    "week52_position": "Where the price sits in its 52-week range, 0-100. "
+    "0 is the year's low, 100 the year's high.",
+    "volume_trend": "Recent average volume ÷ its longer-run average. Above 1 "
+    "means unusually heavy trading, which makes any move more meaningful.",
+    # -- ownership ----------------------------------------------------------
+    "insider_pct": "Share of the company held by insiders, as the data provider "
+    "counts them. For an Indian company with a promoter group this lands near "
+    "the promoter stake, but it is NOT read from a shareholding-pattern filing "
+    "and a company without a promoter will show a small figure legitimately.",
+    "institutional_pct": "Share held by institutions — funds, insurers, foreign "
+    "investors. Rising institutional ownership is usually read as conviction.",
+}
+
+#: What each rubric dimension's sub-score is measuring. The verdict block prints
+#: dimension names, not metric names, and the two namespaces do not coincide —
+#: `scoring.yaml` anchors on derived quantities (`price_vs_sma200`,
+#: `target_upside_pct`) that never appear as a displayed key.
+DIMENSION_NOTES: dict[str, str] = {
+    "fundamentals": "Quality of the business: margins, growth, returns on "
+    "capital and leverage — scored against absolute bands, not against peers.",
+    "valuation": "The price of that business: P/E, P/B and EV/EBITDA against "
+    "absolute bands. Deliberately independent of the peer table, so one number "
+    "does not carry a quarter of the rubric twice.",
+    "technicals": "What the price itself has been doing: position against the "
+    "200-day average, MACD momentum, and whether volume confirms the move.",
+    "consensus": "Analysts' price targets and buy/sell ratings — an outside "
+    "view, weighted by how far the mean target sits from the current price.",
+    "peers": "Where this company ranks against its hand-picked comparison set "
+    "on the same ratios.",
+    "results": "The most recent quarterly numbers: revenue direction and margin.",
+    "news": "Sentiment across stored articles from the last 30 days, labelled "
+    "per article rather than in aggregate.",
+    "ownership_flows": "Who owns the stock and how that is changing. Carries "
+    "weight in the rubric but is not scored — see the section below.",
 }
 
 CSS = """
@@ -186,6 +285,26 @@ ul.claims li { margin-bottom: 10px; }
 .sent.positive { color: var(--up); }
 .sent.negative { color: var(--down); }
 .sent.neutral  { color: var(--muted); }
+
+/* Collapsed by default: zero height until asked for, which is what lets a
+   glossary sit in every section without burying the numbers. */
+details.explain { margin-top: 14px; font-size: 13px; }
+details.explain summary { color: var(--accent); cursor: pointer; font-size: 12px;
+                          list-style: none; width: fit-content; }
+details.explain summary::-webkit-details-marker { display: none; }
+details.explain summary::before { content: "?"; display: inline-block; width: 15px;
+                                  height: 15px; line-height: 15px; text-align: center;
+                                  border: 1px solid var(--accent); border-radius: 50%;
+                                  font-size: 10px; margin-right: 7px; vertical-align: 1px; }
+details.explain[open] summary { margin-bottom: 10px; }
+details.explain dl { margin: 0; display: grid; grid-template-columns: minmax(96px, auto) 1fr;
+                     gap: 7px 16px; }
+details.explain dt { color: var(--ink); font-family: ui-monospace, monospace; font-size: 11.5px;
+                     padding-top: 2px; }
+details.explain dd { margin: 0; color: var(--ink-2); }
+details.explain p { margin: 0 0 12px; color: var(--ink-2); }
+/* the tiles carry the same text as a native tooltip */
+.cell[title] { cursor: help; }
 
 .chart { margin-top: 14px; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
@@ -571,6 +690,40 @@ def _section(ev: EvidenceStore, dimension: str, body: str) -> str:
     )
 
 
+#: Metrics stored as a 0..1 fraction, which the reader wants as 0..100 with a
+#: percent sign. Scaling happens HERE, at the point of display, and never in the
+#: store: `guardrails` verifies the model's prose against the stored `Datum`
+#: values, so rescaling those would silently break the fact-check.
+PERCENT_FRACTION: frozenset[str] = frozenset(
+    {"roe", "profit_margin", "operating_margin", "revenue_growth", "earnings_growth"}
+)
+
+#: Metrics the provider ALREADY gives on a 0..100 scale. Keeping the two sets
+#: apart is not fussiness — `dividendYield` arrives as 0.46 meaning 0.46%, and
+#: treating it like `profitMargins` (0.066 meaning 6.6%) would report
+#: RELIANCE's dividend yield as 46%. Verified against the live provider rather
+#: than assumed, because the two look identical in a debugger.
+PERCENT_SCALED: frozenset[str] = frozenset(
+    {"dividend_yield", "debt_to_equity", "week52_position", "insider_pct", "institutional_pct"}
+)
+
+
+def _fmt_metric(key: str, value: float | None) -> str:
+    """Format one metric for display, in the units a reader expects.
+
+    Note what is NOT here: `rsi_14` and `week52_position` are both 0..100, but
+    only the second is a percentage. RSI is an index — "70% relative strength"
+    is not a thing anyone says — so it keeps the plain format.
+    """
+    if value is None:
+        return "—"
+    if key in PERCENT_FRACTION:
+        return f"{value * 100:,.2f}%"
+    if key in PERCENT_SCALED:
+        return f"{value:,.2f}%"
+    return _fmt(value)
+
+
 def _fmt(value: float | None) -> str:
     if value is None:
         return "—"
@@ -581,14 +734,95 @@ def _fmt(value: float | None) -> str:
     return f"{value:,.3f}".rstrip("0").rstrip(".")
 
 
-def _cells(items: dict[str, float | None]) -> str:
+def _cells(items: dict[str, float | None], *, explain: bool = True) -> str:
+    """A grid of stat tiles, each carrying its own explanation.
+
+    Two placements, because they answer different questions and neither costs
+    layout. The `title` attribute is the "what is this?" a reader asks with the
+    cursor already on the number; the `<details>` below is the one they ask
+    before reading any of it, and it is zero height until opened. Captions under
+    every value were the obvious third option and would have tripled the height
+    of a thirteen-metric grid to bury the numbers in prose.
+    """
     if not items:
         return ""
-    cells = "".join(
-        f'<div class="cell"><div class="k">{escape(k)}</div><div class="v">{_fmt(v)}</div></div>'
-        for k, v in items.items()
+    cells = ""
+    for key, value in items.items():
+        note = GLOSSARY.get(key)
+        title = f' title="{escape(note)}"' if note else ""
+        cells += (
+            f'<div class="cell"{title}><div class="k">{escape(key)}</div>'
+            f'<div class="v">{_fmt_metric(key, value)}</div></div>'
+        )
+    grid = f'<div class="grid">{cells}</div>'
+    return grid + _explainer(items) if explain else grid
+
+
+def _explainer(keys: Iterable[str]) -> str:
+    """A collapsed glossary of ONLY the metrics this section actually rendered.
+
+    Listing the full glossary in every section would make each one a wall of
+    text about numbers that are not on screen.
+    """
+    rows = "".join(
+        f"<dt>{escape(key)}</dt><dd>{escape(GLOSSARY[key])}</dd>"
+        for key in keys
+        if key in GLOSSARY
     )
-    return f'<div class="grid">{cells}</div>'
+    if not rows:
+        return ""
+    return (
+        '<details class="explain"><summary>What these mean</summary>'
+        f"<dl>{rows}</dl></details>"
+    )
+
+
+def _ownership_block(ev: EvidenceStore) -> str:
+    """Holding levels, their change, and a plain statement of what this is not.
+
+    The caveat is not a disclaimer bolted on — it is the finding. A reader who
+    takes `insider_pct` for promoter holding read from a filing would draw
+    conclusions the data cannot support, so the section says what the number is,
+    what it is near, and what nobody has checked.
+    """
+    own = ev.ownership
+    if own is None or not own.holdings:
+        return ""
+
+    body = _cells(
+        {name: d.value for name, d in sorted(own.holdings.items())}, explain=False
+    )
+
+    if own.deltas:
+        moves = " · ".join(
+            f"{escape(name)} {delta:+.1f} pp" for name, delta in sorted(own.deltas.items())
+        )
+        body += f'<p class="sub">Change since {own.previous_as_of}: {moves}</p>'
+    else:
+        body += (
+            '<p class="sub">No change to report yet: a delta needs an earlier '
+            "snapshot at least a month back, and these are recorded as runs "
+            "happen. Run this ticker again next month.</p>"
+        )
+
+    pledge = (
+        "Promoter pledge data was checked."
+        if own.pledge_checked
+        else "<strong>Pledge was not checked.</strong> No configured source carries it, so "
+        "the <code>promoter_pledge_spike</code> red flag in scoring.yaml did not run — "
+        "which is different from it running and finding nothing."
+    )
+    body += (
+        f'<div class="warn">These are the market data provider\'s holding '
+        "percentages, not an Indian shareholding-pattern filing. For a company with a "
+        "promoter group the insider figure lands near the promoter stake; for one "
+        "without a promoter it is legitimately small and does not mean anyone sold. "
+        f"{pledge}<br/><br/>This dimension carries 10 of the rubric's 100 weight points "
+        "and is <strong>not scored</strong> — those points were assigned for pledge and "
+        "promoter-exit movements from filings, which a holding level cannot answer. The "
+        "weight renormalises out and caps achievable confidence at 90%.</div>"
+    )
+    return body + _explainer(own.holdings)
 
 
 def _peer_table(rows: list[PeerRow]) -> str:
@@ -606,7 +840,7 @@ def _peer_table(rows: list[PeerRow]) -> str:
         label = escape(row.name or row.symbol)
         cols = ""
         for m in metrics:
-            val = _fmt(row.metrics.get(m))
+            val = _fmt_metric(m, row.metrics.get(m))
             if row.is_target and m in row.percentiles:
                 val += f" <small>({row.percentiles[m]:.0f}%ile)</small>"
             cols += f"<td>{val}</td>"
@@ -646,10 +880,29 @@ def _verdict_block(verdict: Verdict) -> str:
     if missing:
         notes.append("excluded (no data): " + escape(", ".join(missing)))
 
+    # Only the dimensions this run actually scored, in the same order as the
+    # bars above — a legend for rows that are not on screen is noise.
+    legend = "".join(
+        f"<dt>{escape(dimension)}</dt><dd>{escape(DIMENSION_NOTES[dimension])}</dd>"
+        for dimension, _ in sorted(score.subs.items(), key=lambda kv: -kv[1])
+        if dimension in DIMENSION_NOTES
+    )
+    explain = (
+        '<details class="explain"><summary>How the band is built</summary>'
+        "<p>Each dimension is scored 0-100 from the evidence, multiplied by the "
+        "weight beside it, and summed. Weights are renormalised over the "
+        "dimensions that had data, so a missing one is excluded rather than "
+        "counted as zero. The result is banded 1-10. A language model may move "
+        "the band by at most one, with a stated reason, and only if every figure "
+        f"in its prose traced back to the evidence.</p><dl>{legend}</dl></details>"
+        if legend
+        else ""
+    )
+
     return (
         f'<div class="verdict"><div class="band">{score.band}<small>/10</small></div>'
         f'<div class="bars">{rows}</div></div>'
-        f'<p class="sub">{" · ".join(notes)}</p>'
+        f'<p class="sub">{" · ".join(notes)}</p>{explain}'
     )
 
 
@@ -816,7 +1069,7 @@ def render_html(
     sections.append(_section(ev, "valuation", valuation_body))
     sections.append(_section(ev, "results", _quarters_table(ev.quarters)))
     sections.append(_section(ev, "news", _news_block(ev)))
-    sections.append(_section(ev, "ownership_flows", ""))
+    sections.append(_section(ev, "ownership_flows", _ownership_block(ev)))
 
     assert {d for d in DIMENSIONS} == set(_TITLES), "every dimension needs a title"
 
