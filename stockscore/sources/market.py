@@ -41,6 +41,11 @@ INFO_KEYS: tuple[str, ...] = (
     "dividendYield",
     "fiftyTwoWeekHigh",
     "fiftyTwoWeekLow",
+    # ownership. This list is a WHITELIST — a key absent from it never reaches
+    # the analyzer no matter what the provider returned, which is why adding a
+    # producer downstream is only ever half the change.
+    "heldPercentInsiders",
+    "heldPercentInstitutions",
 )
 
 

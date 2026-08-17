@@ -18,6 +18,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from stockscore import db, guardrails, report, scoring
+from stockscore.compute import ownership as ownership_mod
 from stockscore.compute import peers as peers_mod
 from stockscore.compute import ratios as ratios_mod
 from stockscore.compute import technicals as tech_mod
@@ -27,6 +28,7 @@ from stockscore.evidence import (
     ConsensusBlock,
     Datum,
     EvidenceStore,
+    OwnershipBlock,
     PriceBar,
     PriceBlock,
     Provenance,
@@ -316,6 +318,29 @@ class EquityAnalyzer(BaseAnalyzer):
                     inst.symbol, ev.fundamentals, peer_ratios, names=names
                 )
                 ev.coverage["peers"] = classify(as_of, "peers", profile)
+
+        # --- ownership: levels now, flows once there is history ------------
+        # Persist-then-read, same shape as the price path above: today's
+        # snapshot goes into `ownership_snapshot` before anything is computed
+        # from it, so the history that makes a delta possible accumulates as a
+        # side effect of ordinary runs rather than needing a backfill job.
+        if snap.info:
+            as_of = snap.as_of or today
+            holdings = ownership_mod.extract(snap.info, as_of, source=self.market.name)
+            if holdings:
+                db.upsert_ownership(
+                    inst.id,
+                    as_of,
+                    {name: d.value for name, d in holdings.items()},
+                    self.market.name,
+                )
+                block = OwnershipBlock(holdings=holdings)
+                if (earlier := db.previous_ownership(inst.id, as_of)) is not None:
+                    previous_as_of, previous = earlier
+                    block.deltas = ownership_mod.deltas(holdings, previous)
+                    block.previous_as_of = previous_as_of
+                ev.ownership = block
+                ev.coverage["ownership_flows"] = classify(as_of, "ownership_flows", profile)
 
         # --- news: read the corpus the cron has been appending -------------
         # A read, never a fetch. The report must not depend on a live news API

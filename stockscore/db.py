@@ -18,7 +18,7 @@ document — an ORM would hide exactly the parts worth reading.
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import psycopg
@@ -77,6 +77,20 @@ CREATE TABLE IF NOT EXISTS news_mention (
     article_id    bigint NOT NULL REFERENCES news_article(id) ON DELETE CASCADE,
     instrument_id bigint NOT NULL REFERENCES instrument(id),
     PRIMARY KEY (article_id, instrument_id)
+);
+
+-- Long and narrow (metric, value) rather than a column per holding class.
+-- Ownership metrics are the ones most likely to grow — pledge percentage the
+-- day a shareholding-pattern source lands, promoter/FII/DII splits after that —
+-- and a new metric here is a new row, never a migration.
+CREATE TABLE IF NOT EXISTS ownership_snapshot (
+    instrument_id bigint      NOT NULL REFERENCES instrument(id),
+    as_of         date        NOT NULL,
+    metric        text        NOT NULL,
+    value         real        NOT NULL,
+    source        text        NOT NULL,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (instrument_id, as_of, metric)
 );
 
 CREATE TABLE IF NOT EXISTS analysis_run (
@@ -317,6 +331,68 @@ def find_run(instrument_id: int, trading_date: date) -> dict[str, Any] | None:
             "SELECT * FROM analysis_run WHERE instrument_id = %s AND trading_date = %s",
             (instrument_id, trading_date),
         ).fetchone()
+
+
+# --------------------------------------------------------------------------
+# ownership_snapshot — the history that makes a delta possible
+# --------------------------------------------------------------------------
+
+
+def upsert_ownership(
+    instrument_id: int, as_of: date, values: dict[str, float], source: str
+) -> int:
+    """Record today's holding percentages. Idempotent per (instrument, day,
+    metric), so re-running a symbol does not fork its history."""
+    if not values:
+        return 0
+    with connect() as conn, conn.cursor() as cur:
+        cur.executemany(
+            """
+            INSERT INTO ownership_snapshot (instrument_id, as_of, metric, value, source)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (instrument_id, as_of, metric) DO UPDATE
+               SET value = EXCLUDED.value, source = EXCLUDED.source
+            """,
+            [(instrument_id, as_of, metric, value, source) for metric, value in values.items()],
+        )
+    return len(values)
+
+
+def previous_ownership(
+    instrument_id: int, before: date, *, min_gap_days: int = 25
+) -> tuple[date, dict[str, float]] | None:
+    """The most recent snapshot at least `min_gap_days` older than `before`.
+
+    The gap is the point. Shareholding moves on a quarterly filing cadence, so
+    the difference between today and yesterday is provider noise, not a flow —
+    and a red-flag layer that fires on noise is worse than one that never fires.
+    A month is the shortest window over which a real change is legible.
+
+    Returns None until such a snapshot exists, which on a fresh install means
+    the first month of runs shows levels and no deltas. That is the correct
+    output, not a gap to paper over.
+    """
+    cutoff = before - timedelta(days=min_gap_days)
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT max(as_of) AS as_of FROM ownership_snapshot "
+            "WHERE instrument_id = %s AND as_of <= %s",
+            (instrument_id, cutoff),
+        ).fetchone()
+        if row is None or row["as_of"] is None:
+            return None
+        as_of = row["as_of"]
+        rows = conn.execute(
+            "SELECT metric, value FROM ownership_snapshot "
+            "WHERE instrument_id = %s AND as_of = %s",
+            (instrument_id, as_of),
+        ).fetchall()
+    return as_of, {r["metric"]: float(r["value"]) for r in rows}
+
+
+# --------------------------------------------------------------------------
+# analysis_run — reads for the web index
+# --------------------------------------------------------------------------
 
 
 def recent_runs(limit: int = 25) -> list[dict[str, Any]]:

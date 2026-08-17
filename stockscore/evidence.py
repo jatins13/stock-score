@@ -258,6 +258,31 @@ class Verdict(BaseModel):
     flagged: list[str] = Field(default_factory=list)
 
 
+class OwnershipBlock(BaseModel):
+    """Who holds the stock, and how that moved.
+
+    `holdings` is keyed by `compute.ownership.HOLDING_KEYS` — `insider_pct` and
+    `institutional_pct`, named for what the provider measured rather than for
+    the Indian concept they resemble. See that module's docstring: this is
+    Yahoo's holding split, not a shareholding-pattern filing, and the difference
+    is why `ownership_flows` carries weight in scoring.yaml but is still not in
+    `scoring.SCORED`.
+
+    `deltas` is empty until a second snapshot exists that is far enough back to
+    mean something. Empty is the honest state, not zero — "no earlier reading"
+    and "the holding did not move" are different facts.
+    """
+
+    holdings: dict[str, Datum] = Field(default_factory=dict)
+    #: metric -> change in percentage points since `previous_as_of`
+    deltas: dict[str, float] = Field(default_factory=dict)
+    previous_as_of: date | None = None
+    #: True when the source genuinely carries pledge data. Always False today;
+    #: the flag exists so the report can distinguish "no pledge problem found"
+    #: from "nobody looked", which is the whole point of the red-flag layer.
+    pledge_checked: bool = False
+
+
 class NewsItem(BaseModel):
     """One stored article. Written by the Step 3 cron, read by the sentiment
     agent and the report.
@@ -308,6 +333,7 @@ class EvidenceStore(BaseModel):
     fundamentals: dict[str, Datum] = Field(default_factory=dict)
     consensus: ConsensusBlock | None = None
     peers: list[PeerRow] = Field(default_factory=list)
+    ownership: OwnershipBlock | None = None
 
     # LLM plane. Note what is and is not here: `quarters` is transcription and
     # `news_summary` is a labelled reading of stored articles, both traceable to

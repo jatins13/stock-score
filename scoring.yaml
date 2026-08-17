@@ -32,6 +32,11 @@ profiles:
       shp: 100
       block_deals: 90
       results: 120
+      # Yahoo's holding split refreshes on the provider's own cadence, not a
+      # quarterly filing's, so this is a "did we look recently" budget rather
+      # than an SHP one. Deliberately set: without an entry it would inherit
+      # the 30-day default and mean nothing in particular.
+      ownership_flows: 45
 
     # Scoring anchors: [worst, best]. A metric at `worst` scores 0, at `best`
     # scores 100, linear in between and clamped outside. Note several pairs run

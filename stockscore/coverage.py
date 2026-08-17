@@ -61,7 +61,7 @@ def fill_coverage(ev: EvidenceStore, profile: Profile, *, today: date | None = N
 _PLANNED = {
     "results": "no readable results PDFs — drop them in data/filings/",
     "news": "no stored articles — run stockscore.jobs.ingest_news",
-    "ownership_flows": "ownership & flows agent is post-v1 (doc 5 §01)",
+    "ownership_flows": "the market source returned no holding percentages",
     "valuation": "needs fundamentals; scored from absolute bands in scoring.yaml",
 }
 
