@@ -36,15 +36,31 @@ from stockscore.evidence import Claim, EvidenceStore, Narrative
 
 #: Matches 1,234.56 / -3.2 / 42. Deliberately does not match percent signs or
 #: currency symbols — those are prose around the number, not part of it.
-NUMBER_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+#:
+#: The two boundary guards are load-bearing, and both were added after watching
+#: a real narrative get flagged. The model is *told* to cite evidence keys by
+#: name, so it writes them into its prose — "sitting below the sma_200" and "a
+#: week52_position of 17.5". Without the guards this regex scrapes `200` and
+#: `52` out of those identifiers and reports two fabrications in a claim whose
+#: every actual figure traced correctly. Prohibiting a `\w` or `.` immediately
+#: before, and a `_` immediately after, excludes digits that are part of a name
+#: while still matching "23.8x", "1,316.0 sitting" and "(-0.224)".
+NUMBER_RE = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?!_)")
 
 #: Relative tolerance. A model writing "23.8x" for a stored 23.806 is rounding,
 #: not hallucinating; 1% absorbs that without absorbing a genuinely wrong figure.
 TOLERANCE = 0.01
 
 
-def numbers_in(text: str) -> list[float]:
-    """Every number in `text`, exemptions already applied."""
+def numbers_in(text: str, *, key_names: tuple[str, ...] = ()) -> list[float]:
+    """Every number in `text`, exemptions already applied.
+
+    `key_names`: the evidence keys a claim cites. A bare integer that is a
+    digit-run inside one of them — "200" in `sma_200` — is the key's name, not
+    a figure, and is exempt. That is how "beneath its 200-day moving average"
+    stays unflagged while the actual sma_200 value it quotes is still checked.
+    """
+    names = {digits for key in key_names for digits in re.findall(r"\d+", key)}
     found: list[float] = []
     for raw in NUMBER_RE.findall(text):
         try:
@@ -52,6 +68,8 @@ def numbers_in(text: str) -> list[float]:
         except ValueError:  # pragma: no cover - regex cannot produce this
             continue
         if _exempt(raw, value):
+            continue
+        if "." not in raw and raw.lstrip("-") in names:
             continue
         found.append(value)
     return found
@@ -135,7 +153,7 @@ def verify_claim(
     flagged: list[str] = []
     uncited: list[str] = []
 
-    for number in numbers_in(claim.text):
+    for number in numbers_in(claim.text, key_names=tuple(claim.cites)):
         if any(matches(number, value, tol=tol) for value in cited):
             continue
         if any(matches(number, value, tol=tol) for value in values.values()):

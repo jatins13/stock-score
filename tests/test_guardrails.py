@@ -47,6 +47,25 @@ def test_the_exemption_stops_at_twelve():
     assert guardrails.numbers_in("a margin of 6.6") == [pytest.approx(6.6)]
 
 
+def test_digits_inside_evidence_key_names_are_not_scraped():
+    # The model is told to cite evidence keys by name, so it writes them into
+    # prose — "below the sma_200", "a week52_position of 17.5". The 200 and 52
+    # are part of the key, not figures, and must not be reported as
+    # fabrications.
+    assert guardrails.numbers_in("sitting below the sma_200") == []
+    assert guardrails.numbers_in("a week52_position of 17.5") == [pytest.approx(17.5)]
+
+
+def test_a_number_immediately_after_a_name_is_still_found():
+    # the lookbehind excludes digits glued to an identifier, but a number that
+    # follows prose normally is untouched
+    assert guardrails.numbers_in("trades at 23.8x with 1,316.0 sitting") == [
+        pytest.approx(23.8),
+        pytest.approx(1316.0),
+    ]
+    assert guardrails.numbers_in("a margin of (-0.224)") == [pytest.approx(-0.224)]
+
+
 # --------------------------------------------------------------------------
 # collect_values — the keys a claim is allowed to cite
 # --------------------------------------------------------------------------
@@ -124,6 +143,20 @@ def test_a_real_number_under_the_wrong_citation_is_reported_separately(full_evid
     assert flagged == []
     assert len(uncited) == 1
     assert "no cited key" in uncited[0]
+
+
+def test_the_parameter_of_a_cited_key_is_not_a_figure(full_evidence):
+    """"200" in "its 200-day moving average of 1250.0" is the `sma_200` key's
+    name, not a claimed figure. The actual value (1250.0, matching the stored
+    sma_200) must still be checked and pass — and the 200 must not be flagged as
+    a fabrication on its own.
+    """
+    values = guardrails.collect_values(full_evidence)
+    claim = Claim(
+        text="trades beneath its 200-day moving average of 1250.0",
+        cites=["sma_200"],
+    )
+    assert guardrails.verify_claim(claim, values) == ([], [])
 
 
 def test_a_claim_with_no_numbers_always_passes(full_evidence):
