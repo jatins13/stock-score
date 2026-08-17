@@ -38,9 +38,28 @@ class Settings(BaseSettings):
     kite_api_key: str | None = None
     kite_access_token: str | None = None
 
+    #: News feed: "newsdata" (live, needs newsdata_api_key) or "offline"
+    #: (reads news_dir/*.json — the no-key path, see sources/news.py).
+    news_source: str = "newsdata"
+    newsdata_api_key: str | None = None
+    #: How far back the report's news section looks. Matches scoring.yaml's
+    #: `freshness_days.news` so the window and the staleness badge agree.
+    news_window_days: int = 30
+
+    #: Reasoning plane: "anthropic" (live) or "offline" (deterministic stub).
+    #: Same shape as market_source/news_source — the pipeline never learns
+    #: which provider it is talking to (doc 3 §06).
+    reason_source: str = "anthropic"
+    anthropic_api_key: str | None = None
+    #: doc 2 C8 — cheap model extracts, strong model synthesises. This is the
+    #: entire cost-control strategy, so it is two settings, not one.
+    llm_cheap_model: str = "claude-haiku-4-5-20251001"
+    llm_strong_model: str = "claude-sonnet-5"
+
     scoring_yaml: Path = DEFAULT_SCORING_YAML
     report_dir: Path = PROJECT_ROOT / "out"
     filings_dir: Path = PROJECT_ROOT / "data" / "filings"
+    news_dir: Path = PROJECT_ROOT / "data" / "news"
 
     #: How much price history to pull. 5y because the report's chart and the
     #: (later) own-median valuation anchor both need it.
@@ -55,8 +74,24 @@ class Settings(BaseSettings):
         }
     )
 
+    #: Search terms for the news cron. Same reasoning as `peer_lists`: a short
+    #: hand-curated map beats fighting an entity resolver, and "RELIANCE.NS" is
+    #: not a phrase any journalist writes.
+    news_queries: dict[str, str] = Field(
+        default_factory=lambda: {
+            "RELIANCE.NS": "Reliance Industries",
+            "TCS.NS": "Tata Consultancy Services",
+            "HDFCBANK.NS": "HDFC Bank",
+        }
+    )
+
     def peers_for(self, symbol: str) -> list[str]:
         return self.peer_lists.get(symbol.upper(), [])
+
+    def news_query_for(self, symbol: str) -> str:
+        """Falls back to the bare symbol stem so an unlisted ticker still
+        searches for something plausible rather than nothing at all."""
+        return self.news_queries.get(symbol.upper()) or symbol.partition(".")[0].title()
 
 
 class Override(BaseModel):

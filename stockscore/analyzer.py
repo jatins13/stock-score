@@ -258,6 +258,18 @@ class EquityAnalyzer(BaseAnalyzer):
                 )
                 ev.coverage["peers"] = classify(as_of, "peers", profile)
 
+        # --- news: read the corpus the cron has been appending -------------
+        # A read, never a fetch. The report must not depend on a live news API
+        # being up, and the cron has already paid that cost (doc 2 §07 Step 3).
+        ev.news = db.load_news(inst.id, days=self.cfg.news_window_days)
+        if ev.news:
+            ev.coverage["news"] = classify(ev.news[0].published_at.date(), "news", profile)
+        else:
+            ev.coverage["news"] = SectionStatus.missing(
+                "no stored articles in the last "
+                f"{self.cfg.news_window_days} days — run stockscore.jobs.ingest_news"
+            )
+
         return ev
 
 

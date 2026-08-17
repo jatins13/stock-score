@@ -11,6 +11,7 @@ fetch goes through whichever adapter it returns.
 
 from stockscore.config import Settings, settings
 from stockscore.sources.base import MarketSource
+from stockscore.sources.news import NewsSource
 
 
 def make_market_source(cfg: Settings | None = None) -> MarketSource:
@@ -28,3 +29,22 @@ def make_market_source(cfg: Settings | None = None) -> MarketSource:
     from stockscore.sources.market import YFinanceMarketSource
 
     return YFinanceMarketSource()
+
+
+def make_news_source(cfg: Settings | None = None) -> NewsSource:
+    """The configured news feed — "newsdata" (default) or "offline".
+
+    Unlike the market feed, a missing news key is NOT fatal: news is one
+    dimension of nine and the report degrades honestly without it. So this
+    falls back to the offline corpus and says nothing — but `ingest_news`
+    prints which adapter it got, because a cron that silently appends zero
+    rows forever is the worst of both worlds.
+    """
+    cfg = cfg or settings()
+    if cfg.news_source == "newsdata" and cfg.newsdata_api_key:
+        from stockscore.sources.news import NewsDataSource
+
+        return NewsDataSource(cfg.newsdata_api_key)
+    from stockscore.sources.news import OfflineNewsSource
+
+    return OfflineNewsSource(cfg.news_dir)

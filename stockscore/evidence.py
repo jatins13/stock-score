@@ -148,12 +148,20 @@ class QuarterFacts(BaseModel):
 
 
 class NewsItem(BaseModel):
-    """Reserved for Step 3 (the ingest cron). Empty in week 1."""
+    """One stored article. Written by the Step 3 cron, read by the sentiment
+    agent and the report.
+
+    Headline + description only, which is what the NewsData free tier gives and
+    all sentiment needs (doc 2 §05). Storing no article body is also the
+    copyright-clean choice (doc 1 §07): we keep a pointer and a snippet, never a
+    republished article.
+    """
 
     headline: str
     url: str
     published_at: datetime
     source: str
+    description: str | None = None
     is_official: bool = False
 
 

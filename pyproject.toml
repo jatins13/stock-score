@@ -5,7 +5,13 @@ build-backend = "setuptools.build_meta"
 # Without this, flat-layout auto-discovery sees both `stockscore/` and `tests/`
 # at the root and refuses to guess ("Multiple top-level packages discovered").
 [tool.setuptools]
-packages = ["stockscore", "stockscore.sources", "stockscore.compute"]
+packages = [
+    "stockscore",
+    "stockscore.sources",
+    "stockscore.compute",
+    "stockscore.reason",
+    "stockscore.jobs",
+]
 
 [project]
 name = "stockscore"
@@ -23,6 +29,10 @@ dependencies = [
     "pydantic-settings>=2.5",
     # store (doc 3 §01: Postgres from the very first commit)
     "psycopg[binary]>=3.2",
+    # news + LLM (build-plan Steps 3-4)
+    "requests>=2.32",
+    "anthropic>=0.40",
+    "pdfplumber>=0.11",
     # config
     "pyyaml>=6.0",
     # report

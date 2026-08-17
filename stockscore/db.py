@@ -25,7 +25,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from stockscore.config import settings
-from stockscore.evidence import PriceBar
+from stockscore.evidence import NewsItem, PriceBar
 from stockscore.instrument import AssetClass, Instrument
 
 SCHEMA = """
@@ -50,6 +50,33 @@ CREATE TABLE IF NOT EXISTS prices_eod (
     volume        double precision,
     source        text    NOT NULL,
     PRIMARY KEY (instrument_id, date)
+);
+
+-- The one table that COMPOUNDS (doc 2 §07 Step 3). A price series can be
+-- backfilled five years at any time; a headline nobody stored on the day it
+-- was published is gone. UNIQUE(url) is what makes the nightly cron safe to
+-- run twice, or fifty times — same discipline as analysis_run's UNIQUE.
+CREATE TABLE IF NOT EXISTS news_article (
+    id           bigserial   PRIMARY KEY,
+    url          text        NOT NULL UNIQUE,
+    headline     text        NOT NULL,
+    description  text,
+    published_at timestamptz NOT NULL,
+    source       text        NOT NULL,
+    is_official  boolean     NOT NULL DEFAULT false,
+    fetched_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS news_article_published_idx
+    ON news_article (published_at DESC);
+
+-- Many-to-many on purpose: one article about the refining margin outlook is
+-- genuinely news for RELIANCE and for BPCL, and storing it twice would make
+-- the sentiment agent read it twice.
+CREATE TABLE IF NOT EXISTS news_mention (
+    article_id    bigint NOT NULL REFERENCES news_article(id) ON DELETE CASCADE,
+    instrument_id bigint NOT NULL REFERENCES instrument(id),
+    PRIMARY KEY (article_id, instrument_id)
 );
 
 CREATE TABLE IF NOT EXISTS analysis_run (
@@ -179,6 +206,103 @@ def latest_bar_date(instrument_id: int) -> date | None:
             "SELECT max(date) AS d FROM prices_eod WHERE instrument_id = %s", (instrument_id,)
         ).fetchone()
     return row["d"] if row else None
+
+
+# --------------------------------------------------------------------------
+# news_article / news_mention — the compounding corpus
+# --------------------------------------------------------------------------
+
+#: Insert-or-find in one round trip, and report which of the two happened.
+#:
+#: `ON CONFLICT DO NOTHING` returns no row when the url is already stored, so
+#: the CTE alone cannot give us the id we need for the mention. The UNION ALL
+#: arm looks it up, guarded by `NOT EXISTS (SELECT 1 FROM ins)` so it only runs
+#: on the conflict path. `inserted` is what lets the cron print an honest
+#: "3 new, 17 already stored" instead of a meaningless total.
+_UPSERT_ARTICLE = """
+WITH ins AS (
+    INSERT INTO news_article (url, headline, description, published_at, source, is_official)
+    VALUES (%(url)s, %(headline)s, %(description)s, %(published_at)s, %(source)s, %(is_official)s)
+    ON CONFLICT (url) DO NOTHING
+    RETURNING id
+)
+SELECT id, true AS inserted FROM ins
+UNION ALL
+SELECT id, false AS inserted FROM news_article
+ WHERE url = %(url)s AND NOT EXISTS (SELECT 1 FROM ins)
+"""
+
+
+def upsert_news(instrument_id: int, items: list[NewsItem]) -> tuple[int, int]:
+    """Append articles and link them to one instrument. Returns (new, seen).
+
+    Idempotent by `UNIQUE (url)`: running the cron twice in one day inserts the
+    first batch and zero the second. The mention link is upserted separately
+    because an article already stored under another ticker still needs linking
+    to this one.
+    """
+    if not items:
+        return 0, 0
+    new = seen = 0
+    with connect() as conn:
+        for item in items:
+            row = conn.execute(
+                _UPSERT_ARTICLE,
+                {
+                    "url": item.url,
+                    "headline": item.headline,
+                    "description": item.description,
+                    "published_at": item.published_at,
+                    "source": item.source,
+                    "is_official": item.is_official,
+                },
+            ).fetchone()
+            if row is None:  # cannot happen; a NULL here would corrupt the link
+                continue
+            if row["inserted"]:
+                new += 1
+            else:
+                seen += 1
+            conn.execute(
+                """
+                INSERT INTO news_mention (article_id, instrument_id)
+                VALUES (%s, %s) ON CONFLICT DO NOTHING
+                """,
+                (row["id"], instrument_id),
+            )
+    return new, seen
+
+
+def load_news(instrument_id: int, *, days: int = 30, limit: int = 40) -> list[NewsItem]:
+    """The read path: this instrument's articles inside a window, newest first.
+
+    "A SQL WHERE already scopes news per ticker+window" (doc 2 §08) — this is
+    that sentence, and it is why v1 needs no vector store.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT a.headline, a.url, a.description, a.published_at, a.source, a.is_official
+              FROM news_article a
+              JOIN news_mention m ON m.article_id = a.id
+             WHERE m.instrument_id = %s
+               AND a.published_at >= now() - make_interval(days => %s)
+             ORDER BY a.published_at DESC
+             LIMIT %s
+            """,
+            (instrument_id, days, limit),
+        ).fetchall()
+    return [
+        NewsItem(
+            headline=row["headline"],
+            url=row["url"],
+            description=row["description"],
+            published_at=row["published_at"],
+            source=row["source"],
+            is_official=row["is_official"],
+        )
+        for row in rows
+    ]
 
 
 # --------------------------------------------------------------------------
