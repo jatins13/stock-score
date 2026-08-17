@@ -53,7 +53,11 @@ def percentile_rank(value: float, peers: list[float], *, higher_is_better: bool 
     graceful-degradation rule as everywhere else: absence of comparison is not
     evidence of mediocrity, but 50 is the only honest neutral to render.
     """
-    raise NotImplementedError
+    if not peers:
+        return 50.0
+    # strict comparison: matching a peer does not beat it
+    beats = (lambda peer: value > peer) if higher_is_better else (lambda peer: value < peer)
+    return sum(1 for peer in peers if beats(peer)) / len(peers) * 100
 
 
 def build_table(
@@ -88,4 +92,30 @@ def build_table(
     whoever has data, so one peer with a missing ROE does not silently shrink
     every other comparison.
     """
-    raise NotImplementedError
+    names = names or {}
+
+    def row(symbol: str, ratios: dict[str, Datum], *, is_target: bool = False) -> PeerRow:
+        # every metric gets a key, present or not: a None renders as "—" and
+        # keeps the columns aligned, whereas an absent key makes them ragged
+        return PeerRow(
+            symbol=symbol,
+            name=names.get(symbol),
+            metrics={m: (ratios[m].value if m in ratios else None) for m in HIGHER_IS_BETTER},
+            is_target=is_target,
+        )
+
+    target = row(target_symbol, target_ratios, is_target=True)
+    peer_rows = [row(symbol, ratios) for symbol, ratios in peer_ratios.items()]
+
+    # Ranked per metric against whoever actually has that metric — a peer with
+    # no ROE sits out the ROE comparison and stays in every other one.
+    target.percentiles = {
+        metric: percentile_rank(
+            value,
+            [p.metrics[metric] for p in peer_rows if p.metrics[metric] is not None],
+            higher_is_better=HIGHER_IS_BETTER[metric],
+        )
+        for metric, value in target.metrics.items()
+        if value is not None
+    }
+    return [target, *peer_rows]

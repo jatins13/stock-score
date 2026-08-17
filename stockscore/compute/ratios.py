@@ -13,6 +13,7 @@ coverage stay in charge, rather than being faked into the arithmetic.
 `tests/test_ratios.py` specifies the behaviour.
 """
 
+import math
 from datetime import date
 from typing import Any
 
@@ -92,7 +93,14 @@ def is_usable(name: str, value: Any) -> bool:
     directly unit-testable without building a Provenance, and `extract` becomes
     a one-line comprehension over it.
     """
-    raise NotImplementedError
+    # `bool` first: it is a subclass of `int`, so the isinstance below would
+    # otherwise wave `True` through as the number 1.0.
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    # inf and nan are both legal floats and neither is a ratio.
+    if not math.isfinite(value):
+        return False
+    return not (name in POSITIVE_ONLY and value <= 0)
 
 
 def median(values: list[float]) -> float | None:
@@ -105,4 +113,11 @@ def median(values: list[float]) -> float | None:
     lines, and `sorted()` plus integer division plus a slice is a compact tour
     of the Python idioms you will use constantly.
     """
-    raise NotImplementedError
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    # odd length -> the middle element; even -> the mean of the two middles
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
