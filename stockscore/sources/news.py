@@ -146,6 +146,7 @@ class NewsDataSource:
         self._api_key = api_key
         self._country = country
         self._category = category
+        self.quota_exhausted = False
 
     def search(self, query: str, *, days: int = 7) -> list[NewsItem]:
         params = {
@@ -159,6 +160,13 @@ class NewsDataSource:
             response = requests.get(NEWSDATA_URL, params=params, timeout=20)
             response.raise_for_status()
             payload = response.json()
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 429:
+                # A quota failure is a real, distinguishable problem, not a
+                # content gap. The universe drain stops and leaves the symbol
+                # un-marked so it is retried on the next day's cron.
+                self.quota_exhausted = True
+            return []
         except Exception:
             # doc 2 C2: a dead provider degrades one dimension. The caller
             # (the cron) reports "0 new"; the report says "no data".

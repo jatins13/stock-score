@@ -161,3 +161,37 @@ def test_offline_source_survives_an_unparseable_file(tmp_path):
     (tmp_path / "broken.json").write_text("{ not json", encoding="utf-8")
     (tmp_path / "ok.json").write_text(json.dumps(payload(article())), encoding="utf-8")
     assert len(n.OfflineNewsSource(tmp_path).search("Reliance", days=365 * 100)) == 1
+
+
+# --------------------------------------------------------------------------
+# NewsDataSource quota signalling
+# --------------------------------------------------------------------------
+
+
+def test_http_429_sets_quota_exhausted(monkeypatch):
+    """A 429 is a distinguishable failure (daily quota), not a content gap.
+
+    The universe drain relies on this: when it sees the flag it stops and leaves
+    the current symbol un-marked, so the next day's cron retries it instead of
+    writing the coverage off as 'no news for this ticker'.
+    """
+
+    def boom(*_args, **_kwargs):
+        resp = n.requests.Response()
+        resp.status_code = 429
+        raise n.requests.HTTPError("429 Too Many Requests", response=resp)
+
+    monkeypatch.setattr(n.requests, "get", boom)
+    src = n.NewsDataSource("key")
+    assert src.search("Reliance") == []
+    assert src.quota_exhausted is True
+
+
+def test_an_ordinary_failure_is_not_quota_exhaustion(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise n.requests.ConnectionError("no route")
+
+    monkeypatch.setattr(n.requests, "get", boom)
+    src = n.NewsDataSource("key")
+    assert src.search("Reliance") == []
+    assert src.quota_exhausted is False

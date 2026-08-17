@@ -221,6 +221,13 @@ __marimo__/
 out/
 data/filings/
 
+# news-drain run state. The universe CSV IS tracked — the cron reads it — but
+# the progress file and the run logs are machine-local: the progress file grows
+# by a line per ticker every night, so tracking it would leave the tree dirty
+# after every cron run.
+data/*_progress.tsv
+data/*.log
+
 # editors / OS
 .idea/
 .DS_Store
