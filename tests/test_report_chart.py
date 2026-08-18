@@ -181,22 +181,23 @@ def test_every_scored_dimension_has_a_note():
     assert set(SCORED) <= set(report.DIMENSION_NOTES)
 
 
-def test_the_explainer_lists_only_the_metrics_on_screen():
-    """A glossary of numbers that are not rendered is noise."""
-    html = report._explainer(["pe", "rsi_14"])
-
-    assert "pe" in html and "rsi_14" in html
-    assert "debt_to_equity" not in html
-
-
-def test_a_section_with_no_explainable_keys_gets_no_glossary():
-    assert report._explainer(["last close", "day high"]) == ""
+def test_every_display_tile_has_an_explanation():
+    """The composite tiles are not producer keys, so `test_every_producible_metric`
+    cannot see them — pin them here. A tile the reader can hover must explain
+    itself, which is the whole deal that replaced the below-section glossary."""
+    display = {
+        "last close", "day high", "day low", "volume",
+        "analysts", "target mean", "target median", "rating (1=buy)",
+        "valuation sub-score", "ev/ebitda",
+        "sentiment (-1..1)", "articles labelled",
+    }
+    assert display <= set(report.GLOSSARY), sorted(display - set(report.GLOSSARY))
 
 
 def test_tiles_carry_their_explanation_as_a_tooltip():
     html = report._cells({"pe": 23.8})
 
-    assert 'title="' in html
+    assert 'data-tip="' in html
     assert "Price ÷ last 12 months" in html
 
 

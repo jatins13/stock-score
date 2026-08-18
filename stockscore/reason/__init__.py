@@ -6,12 +6,15 @@ modules transcribe (`results`), classify (`news`), and arrange (`synthesis`).
 The arithmetic lives in `compute/` and `scoring.py`, where it can be tested.
 """
 
+import os
+
 from stockscore.config import Settings, settings
 from stockscore.reason.base import Reasoner
 
 
 def make_reasoner(cfg: Settings | None = None) -> Reasoner:
-    """The configured provider — "anthropic", "gemini" or "offline".
+    """The configured provider — "anthropic", "claude_cli", "gemini", "groq"
+    or "offline".
 
     A missing key is NOT fatal, unlike a missing market feed: three of nine
     dimensions come from the reasoning plane, and a numbers-only report is
@@ -34,7 +37,38 @@ def make_reasoner(cfg: Settings | None = None) -> Reasoner:
     check and the note carries the SDK's own message.
     """
     cfg = cfg or settings()
-    from stockscore.reason.base import AnthropicReasoner, GeminiReasoner, OfflineReasoner
+    from stockscore.reason.base import (
+        AnthropicReasoner,
+        ClaudeCliReasoner,
+        GeminiReasoner,
+        GroqReasoner,
+        OfflineReasoner,
+    )
+
+    if cfg.reason_source == "claude_cli":
+        # The OAuth path for a user signed into Claude Code but without an API
+        # key: Claude Code keeps its session in the OS keychain, which the SDK
+        # cannot read, so the CLI bridge reuses the login the user already has.
+        return ClaudeCliReasoner(
+            cheap_model=cfg.llm_cheap_model,
+            strong_model=cfg.llm_strong_model,
+        )
+
+    if cfg.reason_source == "groq":
+        # The free-tier path: open-weights models, no credit card, rate-limited
+        # rather than paid. Groq has no OAuth profile for an SDK to resolve, so
+        # — alone among the providers — a falsy key really does mean no
+        # credentials, and the factory probes it directly instead of deferring
+        # to a library. GROQ_API_KEY in the environment counts too, matching
+        # the SDK adapters' "an unset setting is not no credentials" rule.
+        api_key = cfg.groq_api_key or os.environ.get("GROQ_API_KEY")
+        if not api_key:
+            return OfflineReasoner("no GROQ_API_KEY configured")
+        return GroqReasoner(
+            api_key=api_key,
+            cheap_model=cfg.groq_cheap_model,
+            strong_model=cfg.groq_strong_model,
+        )
 
     if cfg.reason_source == "gemini":
         # Gemini needs no credential probe of our own: unlike the Anthropic

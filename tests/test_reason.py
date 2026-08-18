@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import requests
 from pydantic import BaseModel, ValidationError
 
 from stockscore.config import Settings
@@ -27,7 +28,9 @@ from stockscore.reason import news as news_reason
 from stockscore.reason import results as results_reason
 from stockscore.reason.base import (
     AnthropicReasoner,
+    ClaudeCliReasoner,
     GeminiReasoner,
+    GroqReasoner,
     OfflineReasoner,
     Reasoner,
     Tier,
@@ -396,6 +399,266 @@ def test_gemini_gives_up_after_retries_and_notes_the_failure():
 
 
 # --------------------------------------------------------------------------
+# ClaudeCliReasoner — the CLI bridge (OAuth users without an API key)
+# --------------------------------------------------------------------------
+
+
+class _FakeCliRun:
+    """Stands in for `subprocess.run`: returns canned stdout, records calls,
+    and can raise like a missing binary or a non-zero exit would."""
+
+    def __init__(self, *replies: Any, error: Exception | None = None) -> None:
+        self._replies = list(replies)
+        self._error = error
+        self.calls: list[tuple[str, str, float]] = []
+
+    def __call__(self, command: str, model: str, _prompt: str, timeout: float) -> str:
+        self.calls.append((command, model, timeout))
+        if self._error is not None:
+            raise self._error
+        if not self._replies:
+            raise RuntimeError("no reply queued")
+        return self._replies.pop(0)
+
+
+def cli_with(
+    *replies: Any, error: Exception | None = None
+) -> tuple[ClaudeCliReasoner, _FakeCliRun]:
+    run = _FakeCliRun(*replies, error=error)
+    return (
+        ClaudeCliReasoner(cheap_model="cheap-x", strong_model="strong-y", run=run),
+        run,
+    )
+
+
+def test_the_cli_reasoner_parses_a_fenced_json_reply():
+    reasoner, _ = cli_with('```json\n{"value": 1.5, "label": "ok"}\n```')
+    result = reasoner.structured(system="s", prompt="p", schema=Shape)
+    assert result == Shape(value=1.5, label="ok")
+    assert reasoner.errors == []
+
+
+def test_the_cli_reasoner_sends_the_tier_model():
+    reasoner, run = cli_with('{"value": 1, "label": "c"}', '{"value": 2, "label": "s"}')
+    reasoner.structured(system="s", prompt="p", schema=Shape, tier=Tier.CHEAP)
+    reasoner.structured(system="s", prompt="p", schema=Shape, tier=Tier.STRONG)
+    assert [call[1] for call in run.calls] == ["cheap-x", "strong-y"]
+
+
+def test_the_cli_reasoner_rejects_a_non_json_reply():
+    reasoner, _ = cli_with("I'm sorry, I can't do that.")
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "was not JSON" in reasoner.errors[0]
+
+
+def test_the_cli_reasoner_rejects_a_schema_invalid_reply():
+    reasoner, _ = cli_with('{"value": "not a number"}')
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "schema validation failed" in reasoner.errors[0]
+
+
+def test_the_cli_reasoner_degrades_on_transport_failure():
+    reasoner, _ = cli_with(error=RuntimeError("exit 127: claude: command not found"))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "exit 127" in reasoner.errors[0]
+
+
+def test_the_cli_reasoner_conforms_to_the_protocol():
+    assert isinstance(ClaudeCliReasoner(), Reasoner)
+
+
+# --------------------------------------------------------------------------
+# GroqReasoner — the free tier, over a plain HTTP OpenAI-compatible endpoint
+# --------------------------------------------------------------------------
+
+
+class _GroqResponse:
+    """A stand-in for `requests.Response`: the two attributes we touch."""
+
+    def __init__(self, data: dict[str, Any], *, status: int = 200) -> None:
+        self._data = data
+        self.status_code = status
+
+    def json(self) -> Any:
+        return self._data
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Client Error", response=self)
+
+
+class _FakeSession:
+    """Stands in for `requests` / a session: records calls, and can raise like
+    a non-2xx response or a connection error would."""
+
+    def __init__(self, *outcomes: Any) -> None:
+        self._outcomes = list(outcomes)
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def post(self, url: str, **kwargs: Any) -> Any:
+        self.calls.append((url, kwargs))
+        if not self._outcomes:
+            raise RuntimeError("no outcome queued")
+        outcome = self._outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _groq_ok(content: str, finish: str = "stop") -> _GroqResponse:
+    return _GroqResponse({"choices": [{"message": {"content": content}, "finish_reason": finish}]})
+
+
+def _groq_http_error(status: int) -> requests.HTTPError:
+    return requests.HTTPError(f"{status} Client Error", response=_GroqResponse({}, status=status))
+
+
+def groq_with(*outcomes: Any) -> tuple[GroqReasoner, _FakeSession]:
+    session = _FakeSession(*outcomes)
+    return (
+        GroqReasoner(
+            api_key="g-test", cheap_model="groq-cheap", strong_model="groq-strong", session=session
+        ),
+        session,
+    )
+
+
+def test_groq_a_valid_json_reply_comes_back_as_the_schema():
+    reasoner, _ = groq_with(_groq_ok('{"value": 1.5, "label": "ok"}'))
+    result = reasoner.structured(system="s", prompt="p", schema=Shape)
+    assert result == Shape(value=1.5, label="ok")
+    assert reasoner.errors == []
+
+
+def test_groq_the_tier_selects_the_model():
+    reasoner, session = groq_with(_groq_ok("{}"), _groq_ok("{}"))
+    reasoner.structured(system="s", prompt="p", schema=Shape, tier=Tier.CHEAP)
+    reasoner.structured(system="s", prompt="p", schema=Shape, tier=Tier.STRONG)
+    assert [call[1]["json"]["model"] for call in session.calls] == ["groq-cheap", "groq-strong"]
+
+
+def test_groq_uses_json_mode_and_describes_the_schema_in_the_prompt():
+    reasoner, session = groq_with(_groq_ok("{}"))
+    reasoner.structured(system="s", prompt="p", schema=Shape)
+    payload = session.calls[0][1]
+    assert payload["json"]["response_format"] == {"type": "json_object"}
+    assert payload["json"]["messages"][0]["role"] == "system"
+    assert '"value"' in payload["json"]["messages"][0]["content"]
+
+
+def test_groq_a_non_json_reply_is_none_not_a_crash():
+    reasoner, _ = groq_with(_groq_ok("I'm sorry, I can't do that."))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "was not JSON" in reasoner.errors[0]
+
+
+def test_groq_a_schema_invalid_reply_is_rejected():
+    reasoner, _ = groq_with(_groq_ok('{"value": "not a number"}'))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "schema validation failed" in reasoner.errors[0]
+
+
+def test_groq_an_empty_choice_list_is_a_note_not_an_empty_object():
+    reasoner, _ = groq_with(_GroqResponse({"choices": []}))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "no choices" in reasoner.errors[0]
+
+
+def test_groq_an_empty_completion_is_rejected():
+    reasoner, _ = groq_with(_groq_ok(""))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "empty completion" in reasoner.errors[0]
+
+
+def test_groq_a_truncated_response_is_rejected_rather_than_half_used():
+    reasoner, _ = groq_with(_groq_ok('{"value": 1.0, "label": "x"}', finish="length"))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "truncated" in reasoner.errors[0]
+
+
+def test_groq_a_transport_failure_degrades_the_dimension():
+    reasoner, _ = groq_with(ConnectionError("connection reset"))
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert "ConnectionError" in reasoner.errors[0]
+
+
+def test_groq_retries_a_429_then_succeeds():
+    sleeps: list[float] = []
+    session = _FakeSession(_groq_http_error(429), _groq_ok('{"value": 1.0, "label": "x"}'))
+    reasoner = GroqReasoner(
+        api_key="g-test",
+        cheap_model="c",
+        strong_model="s",
+        retry_base=1.0,
+        sleep=sleeps.append,
+        session=session,
+    )
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) == Shape(
+        value=1.0, label="x"
+    )
+    assert len(session.calls) == 2
+    assert sleeps == [1.0]
+    assert reasoner.errors == []
+
+
+def test_groq_gives_up_after_retries_and_notes_the_failure():
+    sleeps: list[float] = []
+    session = _FakeSession(_groq_http_error(429), _groq_http_error(429))
+    reasoner = GroqReasoner(
+        api_key="g-test",
+        cheap_model="c",
+        strong_model="s",
+        max_retries=1,
+        retry_base=1.0,
+        sleep=sleeps.append,
+        session=session,
+    )
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert sleeps == [1.0]
+    assert "429" in reasoner.errors[0]
+
+
+def test_groq_does_not_retry_a_non_retryable_error():
+    sleeps: list[float] = []
+    session = _FakeSession(_groq_http_error(401))
+    reasoner = GroqReasoner(
+        api_key="g-test",
+        cheap_model="c",
+        strong_model="s",
+        retry_base=1.0,
+        sleep=sleeps.append,
+        session=session,
+    )
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) is None
+    assert sleeps == []
+    assert "401" in reasoner.errors[0]
+
+
+def test_groq_retries_a_413_because_the_free_tier_answers_it_transiently():
+    """Observed: identical payloads alternate 413/200 on the free tier, so 413
+    is a capacity blip here, not the client-error name it has elsewhere."""
+    sleeps: list[float] = []
+    session = _FakeSession(
+        _groq_http_error(413), _groq_http_error(413), _groq_ok('{"value": 1.5, "label": "ok"}')
+    )
+    reasoner = GroqReasoner(
+        api_key="g-test",
+        cheap_model="c",
+        strong_model="s",
+        max_retries=2,
+        retry_base=1.0,
+        sleep=sleeps.append,
+        session=session,
+    )
+    assert reasoner.structured(system="s", prompt="p", schema=Shape) == Shape(value=1.5, label="ok")
+    assert sleeps == [1.0, 2.0]
+
+
+def test_groq_conforms_to_the_protocol():
+    assert isinstance(GroqReasoner(api_key="k", cheap_model="c", strong_model="s"), Reasoner)
+
+
+# --------------------------------------------------------------------------
 # OfflineReasoner and the factory
 # --------------------------------------------------------------------------
 
@@ -507,6 +770,52 @@ def test_the_configured_models_reach_the_adapter(monkeypatch):
         reason_source="anthropic",
     )
     reasoner = make_reasoner(cfg)
+    assert reasoner._models[Tier.CHEAP] == "cheap-x"
+    assert reasoner._models[Tier.STRONG] == "strong-y"
+
+
+def test_the_factory_uses_the_cli_bridge_for_oauth_users(monkeypatch):
+    # The CLI bridge needs no key and no SDK — signing into `claude auth login`
+    # is the whole credential. The factory should not route this to offline.
+    cfg = Settings(
+        llm_cheap_model="cheap-x", llm_strong_model="strong-y", reason_source="claude_cli"
+    )
+    reasoner = make_reasoner(cfg)
+    assert reasoner.name == "claude_cli"
+    assert reasoner._models[Tier.CHEAP] == "cheap-x"
+    assert reasoner._models[Tier.STRONG] == "strong-y"
+
+
+def test_the_groq_factory_uses_the_live_adapter_for_a_key(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    reasoner = make_reasoner(Settings(groq_api_key="g-test", reason_source="groq"))
+    assert reasoner.name == "groq"
+    assert reasoner._models[Tier.CHEAP] == "groq/compound-mini"
+    assert reasoner._models[Tier.STRONG] == "openai/gpt-oss-120b"
+
+
+def test_the_groq_factory_goes_offline_without_credentials(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    reasoner = make_reasoner(Settings(groq_api_key=None, reason_source="groq"))
+    assert reasoner.name == "offline"
+    assert "GROQ_API_KEY" in reasoner.note
+
+
+def test_the_groq_factory_resolves_the_env_var(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "g-env")
+    assert make_reasoner(Settings(groq_api_key=None, reason_source="groq")).name == "groq"
+
+
+def test_the_groq_factory_honours_configured_models(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    reasoner = make_reasoner(
+        Settings(
+            groq_api_key="g-test",
+            groq_cheap_model="cheap-x",
+            groq_strong_model="strong-y",
+            reason_source="groq",
+        )
+    )
     assert reasoner._models[Tier.CHEAP] == "cheap-x"
     assert reasoner._models[Tier.STRONG] == "strong-y"
 

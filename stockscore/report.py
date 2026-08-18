@@ -18,7 +18,6 @@ embedded base64 PNG, so it is one file you can mail to yourself.
 import base64
 import io
 import json
-from collections.abc import Iterable
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -91,6 +90,11 @@ GLOSSARY: dict[str, str] = {
     "market_cap": "Share price times shares outstanding — the price of the whole company.",
     "dividend_yield": "Annual dividend ÷ price. The cash return from holding, "
     "before any change in the share price.",
+    "ev/ebitda": "Enterprise value ÷ operating earnings — the same ratio as "
+    "`ev_ebitda`, spelled for the reader rather than for the store.",
+    "valuation sub-score": "How cheap the company looks, 0-100. The mean of P/E, "
+    "P/B and EV/EBITDA, each scored against absolute bands in scoring.yaml — "
+    "deliberately independent of the peer table, which measures rank instead.",
     # -- fundamentals: what you get ----------------------------------------
     "roe": "Return on equity: profit ÷ shareholders' funds. How hard the "
     "owners' capital works. Higher is better; sustained 15%+ is strong.",
@@ -140,6 +144,26 @@ GLOSSARY: dict[str, str] = {
     "and a company without a promoter will show a small figure legitimately.",
     "institutional_pct": "Share held by institutions — funds, insurers, foreign "
     "investors. Rising institutional ownership is usually read as conviction.",
+    # -- price: the four headline numbers ------------------------------------
+    "last close": "The most recent trading day's closing price.",
+    "day high": "The highest price the stock traded at on the last trading day.",
+    "day low": "The lowest price the stock traded at on the last trading day.",
+    "volume": "Shares traded on the last trading day. Alone it says little; "
+    "against its own history (see `volume_trend`) it says a lot.",
+    # -- consensus: what the street says -------------------------------------
+    "analysts": "How many analysts the provider has coverage from. Thin "
+    "coverage deserves less trust in the mean target and rating.",
+    "target mean": "The mean of analysts' 12-month price targets. Where the "
+    "street, on average, expects the price to be a year from now.",
+    "target median": "The middle analyst's 12-month price target. Robust to "
+    "one outlier; how far it sits from the mean shows disagreement.",
+    "rating (1=buy)": "The mean analyst rating: 1 is a strong buy, 5 a strong "
+    "sell. A number between is the market's consensus appetite for the stock.",
+    # -- news: what the coverage says ----------------------------------------
+    "sentiment (-1..1)": "The labelled headlines' mean sentiment, -1 (negative) "
+    "to +1 (positive), computed by the reasoning plane from stored articles.",
+    "articles labelled": "How many of the recent headlines the reasoning plane "
+    "managed to label. Fewer labels mean the score rests on thinner evidence.",
 }
 
 #: What each rubric dimension's sub-score is measuring. The verdict block prints
@@ -286,25 +310,19 @@ ul.claims li { margin-bottom: 10px; }
 .sent.negative { color: var(--down); }
 .sent.neutral  { color: var(--muted); }
 
-/* Collapsed by default: zero height until asked for, which is what lets a
-   glossary sit in every section without burying the numbers. */
-details.explain { margin-top: 14px; font-size: 13px; }
-details.explain summary { color: var(--accent); cursor: pointer; font-size: 12px;
-                          list-style: none; width: fit-content; }
-details.explain summary::-webkit-details-marker { display: none; }
-details.explain summary::before { content: "?"; display: inline-block; width: 15px;
-                                  height: 15px; line-height: 15px; text-align: center;
-                                  border: 1px solid var(--accent); border-radius: 50%;
-                                  font-size: 10px; margin-right: 7px; vertical-align: 1px; }
-details.explain[open] summary { margin-bottom: 10px; }
-details.explain dl { margin: 0; display: grid; grid-template-columns: minmax(96px, auto) 1fr;
-                     gap: 7px 16px; }
-details.explain dt { color: var(--ink); font-family: ui-monospace, monospace; font-size: 11.5px;
-                     padding-top: 2px; }
-details.explain dd { margin: 0; color: var(--ink-2); }
-details.explain p { margin: 0 0 12px; color: var(--ink-2); }
-/* the tiles carry the same text as a native tooltip */
-.cell[title] { cursor: help; }
+/* Explanations live on the tile, not under the grid: hovering a stat (or a
+   dimension row in the verdict) reads what it means, so a thirteen-metric
+   section never grows a wall of prose it wasn't asked for. Pure CSS — no JS,
+   and the text is carried in the attribute it renders from. */
+.cell, .bars > div:first-child { position: relative; }
+[data-tip] { cursor: help; }
+[data-tip]::after { content: attr(data-tip); position: absolute; top: calc(100% + 9px);
+                    left: 0; z-index: 6; width: max-content; max-width: 320px;
+                    background: var(--surface); border: 1px solid var(--edge);
+                    border-radius: 9px; padding: 9px 11px; font-size: 12.5px;
+                    line-height: 1.5; color: var(--ink-2); box-shadow: 0 8px 22px rgba(0,0,0,.5);
+                    opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+[data-tip]:hover::after { opacity: 1; }
 
 .chart { margin-top: 14px; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
@@ -734,47 +752,26 @@ def _fmt(value: float | None) -> str:
     return f"{value:,.3f}".rstrip("0").rstrip(".")
 
 
-def _cells(items: dict[str, float | None], *, explain: bool = True) -> str:
-    """A grid of stat tiles, each carrying its own explanation.
+def _cells(items: dict[str, float | None]) -> str:
+    """A grid of stat tiles, each carrying its own explanation as a tooltip.
 
-    Two placements, because they answer different questions and neither costs
-    layout. The `title` attribute is the "what is this?" a reader asks with the
-    cursor already on the number; the `<details>` below is the one they ask
-    before reading any of it, and it is zero height until opened. Captions under
-    every value were the obvious third option and would have tripled the height
-    of a thirteen-metric grid to bury the numbers in prose.
+    Every tile the reader can hover explains itself, so no section needs a
+    glossary under it. The `data-tip` attribute is the styled hover tooltip in
+    the CSS — the same answer a `title` attribute would give, without relying on
+    the browser's slow native one, and it works for composite tiles ("valuation
+    sub-score", "target mean") that are not producer keys.
     """
     if not items:
         return ""
     cells = ""
     for key, value in items.items():
         note = GLOSSARY.get(key)
-        title = f' title="{escape(note)}"' if note else ""
+        tip = f' data-tip="{escape(note)}"' if note else ""
         cells += (
-            f'<div class="cell"{title}><div class="k">{escape(key)}</div>'
+            f'<div class="cell"{tip}><div class="k">{escape(key)}</div>'
             f'<div class="v">{_fmt_metric(key, value)}</div></div>'
         )
-    grid = f'<div class="grid">{cells}</div>'
-    return grid + _explainer(items) if explain else grid
-
-
-def _explainer(keys: Iterable[str]) -> str:
-    """A collapsed glossary of ONLY the metrics this section actually rendered.
-
-    Listing the full glossary in every section would make each one a wall of
-    text about numbers that are not on screen.
-    """
-    rows = "".join(
-        f"<dt>{escape(key)}</dt><dd>{escape(GLOSSARY[key])}</dd>"
-        for key in keys
-        if key in GLOSSARY
-    )
-    if not rows:
-        return ""
-    return (
-        '<details class="explain"><summary>What these mean</summary>'
-        f"<dl>{rows}</dl></details>"
-    )
+    return f'<div class="grid">{cells}</div>'
 
 
 def _ownership_block(ev: EvidenceStore) -> str:
@@ -789,9 +786,7 @@ def _ownership_block(ev: EvidenceStore) -> str:
     if own is None or not own.holdings:
         return ""
 
-    body = _cells(
-        {name: d.value for name, d in sorted(own.holdings.items())}, explain=False
-    )
+    body = _cells({name: d.value for name, d in sorted(own.holdings.items())})
 
     if own.deltas:
         moves = " · ".join(
@@ -822,7 +817,7 @@ def _ownership_block(ev: EvidenceStore) -> str:
         "promoter-exit movements from filings, which a holding level cannot answer. The "
         "weight renormalises out and caps achievable confidence at 90%.</div>"
     )
-    return body + _explainer(own.holdings)
+    return body
 
 
 def _peer_table(rows: list[PeerRow]) -> str:
@@ -860,8 +855,10 @@ def _verdict_block(verdict: Verdict) -> str:
     for dimension, value in sorted(score.subs.items(), key=lambda kv: -kv[1]):
         css = "low" if value < 34 else ("mid" if value < 67 else "")
         weight = score.weights_used.get(dimension, 0.0)
+        note = escape(DIMENSION_NOTES.get(dimension, ""))
+        tip = f' data-tip="{note}"' if note else ""
         rows += (
-            f"<div>{escape(dimension)}</div>"
+            f"<div{tip}>{escape(dimension)}</div>"
             f'<div class="bar"><span class="{css}" style="width:{value:.0f}%"></span></div>'
             # the sub-score in figures as well as in bar length: a bar answers
             # "which dimension is dragging" at a glance, and the number answers
@@ -880,29 +877,23 @@ def _verdict_block(verdict: Verdict) -> str:
     if missing:
         notes.append("excluded (no data): " + escape(", ".join(missing)))
 
-    # Only the dimensions this run actually scored, in the same order as the
-    # bars above — a legend for rows that are not on screen is noise.
-    legend = "".join(
-        f"<dt>{escape(dimension)}</dt><dd>{escape(DIMENSION_NOTES[dimension])}</dd>"
-        for dimension, _ in sorted(score.subs.items(), key=lambda kv: -kv[1])
-        if dimension in DIMENSION_NOTES
+    # The band explains its own construction on hover; each dimension row above
+    # explains itself the same way. No block under the verdict — the reader who
+    # does not care about the rubric is not forced past a legend about it.
+    how = (
+        "Each dimension is scored 0-100 from the evidence and multiplied by the "
+        "weight beside it. Weights are renormalised over the dimensions that had "
+        "data, so a missing one is excluded rather than counted as zero. The sum "
+        "is banded 1-10; a language model may move the band by at most one, with "
+        "a stated reason, and only if every figure in its prose traced to evidence."
     )
-    explain = (
-        '<details class="explain"><summary>How the band is built</summary>'
-        "<p>Each dimension is scored 0-100 from the evidence, multiplied by the "
-        "weight beside it, and summed. Weights are renormalised over the "
-        "dimensions that had data, so a missing one is excluded rather than "
-        "counted as zero. The result is banded 1-10. A language model may move "
-        "the band by at most one, with a stated reason, and only if every figure "
-        f"in its prose traced back to the evidence.</p><dl>{legend}</dl></details>"
-        if legend
-        else ""
+    band = (
+        f'<div class="band" data-tip="{escape(how)}">{score.band}<small>/10</small></div>'
     )
 
     return (
-        f'<div class="verdict"><div class="band">{score.band}<small>/10</small></div>'
-        f'<div class="bars">{rows}</div></div>'
-        f'<p class="sub">{" · ".join(notes)}</p>{explain}'
+        f'<div class="verdict">{band}<div class="bars">{rows}</div></div>'
+        f'<p class="sub">{" · ".join(notes)}</p>'
     )
 
 

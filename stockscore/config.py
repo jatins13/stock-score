@@ -46,12 +46,13 @@ class Settings(BaseSettings):
     #: `freshness_days.news` so the window and the staleness badge agree.
     news_window_days: int = 30
 
-    #: Reasoning plane: "anthropic", "gemini" (live) or "offline"
-    #: (deterministic stub). Same shape as market_source/news_source — the
-    #: pipeline never learns which provider it is talking to (doc 3 §06).
+    #: Reasoning plane: "anthropic", "claude_cli", "gemini", "groq" (live) or
+    #: "offline" (deterministic stub). Same shape as market_source/news_source —
+    #: the pipeline never learns which provider it is talking to (doc 3 §06).
     reason_source: str = "anthropic"
     anthropic_api_key: str | None = None
     gemini_api_key: str | None = None
+    groq_api_key: str | None = None
     #: doc 2 C8 — cheap model extracts, strong model synthesises. This is the
     #: entire cost-control strategy, so it is two settings per provider, not
     #: one. Model IDs are provider-specific (claude-* vs gemini-*), so each
@@ -63,6 +64,14 @@ class Settings(BaseSettings):
     #: (free tier quota is 0). On a paid key, set GEMINI_STRONG_MODEL=gemini-3.1-pro-preview
     #: to buy back the cheap/strong split that doc 2 C8 wants.
     gemini_strong_model: str = "gemini-3.6-flash"
+    #: Groq free-tier model IDs, verified against this account's catalog.
+    #: The strong model is gpt-oss-120b — the best reasoner Groq gives away,
+    #: and one of the two that supports strict structured outputs. The cheap
+    #: model is compound-mini, a plain instruct model with no chain-of-thought,
+    #: so the mechanical tiers (extraction, sentiment) burn no reasoning tokens
+    #: against the free tier's TPM budget. doc 2 C8's split survives intact.
+    groq_cheap_model: str = "groq/compound-mini"
+    groq_strong_model: str = "openai/gpt-oss-120b"
 
     scoring_yaml: Path = DEFAULT_SCORING_YAML
     report_dir: Path = PROJECT_ROOT / "out"
