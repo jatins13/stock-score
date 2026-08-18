@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StockScore — Scoring Config, Freshness &amp; the Ownership Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0B2942;--ink-2:#071E30;--navy:#14395C;
+    --emerald:#177E5E;--emerald-dk:#0F5C44;--emerald-soft:#E6F1EC;
+    --paper:#FBFAF7;--panel:#F2F5F4;--panel-2:#EAF0EE;
+    --line:#DBE4E1;--line-2:#C7D3CF;--muted:#5A6B72;
+    --amber:#B45309;--amber-soft:#FBF1E4;--red:#9A3324;--code-bg:#0E2233;
+    --fresh:#177E5E;--stale:#B45309;--missing:#8A97A0;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 28px;}
+
+  header.hero{background:linear-gradient(160deg,var(--ink-2) 0%,var(--ink) 55%,var(--navy) 100%);
+    color:#EAF1F5;padding:64px 0 56px;position:relative;overflow:hidden;}
+  header.hero::after{content:"";position:absolute;right:-120px;top:-120px;width:420px;height:420px;
+    background:radial-gradient(circle,rgba(23,126,94,.28),transparent 70%);}
+  .hero .wrap{position:relative;z-index:2;}
+  .eyebrow{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.22em;
+    text-transform:uppercase;color:#7FD4B4;margin:0 0 18px;}
+  h1{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(30px,5vw,48px);
+    line-height:1.07;margin:0 0 18px;letter-spacing:-.01em;}
+  h1 .green{color:#7FD4B4;font-style:italic;}
+  .lede{font-size:18px;max-width:750px;color:#C6D6DF;margin:0 0 26px;}
+  .hero-meta{display:flex;flex-wrap:wrap;gap:10px;}
+  .chip{font-family:'JetBrains Mono',monospace;font-size:12px;border:1px solid rgba(127,212,180,.35);
+    color:#BFE6D6;border-radius:999px;padding:6px 13px;background:rgba(23,126,94,.10);}
+
+  section{padding:52px 0;border-bottom:1px solid var(--line);}
+  section:last-of-type{border-bottom:none;}
+  .kicker{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--emerald);margin:0 0 10px;display:flex;align-items:center;gap:12px;}
+  .kicker .num{color:var(--line-2);}
+  h2{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,34px);
+    line-height:1.12;margin:0 0 16px;letter-spacing:-.01em;color:var(--ink);}
+  h3{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:20px;margin:28px 0 10px;color:var(--ink);}
+  p{margin:0 0 16px;}
+  .muted{color:var(--muted);}
+  strong{color:var(--ink);font-weight:600;}
+
+  .callout{border-left:3px solid var(--emerald);background:var(--emerald-soft);
+    padding:18px 22px;border-radius:0 10px 10px 0;margin:22px 0;}
+  .callout.warn{border-left-color:var(--amber);background:var(--amber-soft);}
+  .callout .tag{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--emerald-dk);font-weight:600;display:block;margin-bottom:6px;}
+  .callout.warn .tag{color:var(--amber);}
+  .callout p:last-child{margin-bottom:0;}
+
+  code{font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--panel-2);
+    padding:2px 6px;border-radius:4px;color:var(--emerald-dk);}
+  pre{background:var(--code-bg);color:#D6E6DE;border-radius:10px;padding:18px 20px;overflow-x:auto;
+    font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.55;margin:18px 0;}
+  pre .k{color:#7FD4B4;} pre .c{color:#6E8894;font-style:italic;} pre .s{color:#E0B36B;} pre .f{color:#9FC7E8;} pre .y{color:#C6A8E8;}
+
+  .table-scroll{overflow-x:auto;margin:20px 0;border:1px solid var(--line);border-radius:12px;}
+  table{border-collapse:collapse;width:100%;font-size:14px;min-width:640px;}
+  th,td{text-align:left;padding:12px 15px;border-bottom:1px solid var(--line);vertical-align:top;}
+  thead th{background:var(--ink);color:#DCE7EC;font-family:'JetBrains Mono',monospace;font-size:11px;
+    letter-spacing:.08em;text-transform:uppercase;font-weight:500;border-bottom:none;}
+  tbody tr:last-child td{border-bottom:none;}
+  tbody tr:nth-child(even){background:var(--panel);}
+  td b{color:var(--ink);}
+  .mono{font-family:'JetBrains Mono',monospace;font-size:12.5px;}
+
+  /* freshness states */
+  .states{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px;}
+  .state{border:1px solid var(--line);border-radius:12px;background:#fff;padding:16px 16px 18px;position:relative;}
+  .badge{display:inline-block;font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.08em;
+    text-transform:uppercase;padding:3px 9px;border-radius:999px;font-weight:600;margin-bottom:10px;}
+  .badge.fresh{background:#E6F1EC;color:var(--fresh);border:1px solid #B7DBCB;}
+  .badge.stale{background:#FBF1E4;color:var(--stale);border:1px solid #E8D2AC;}
+  .badge.missing{background:#EEF1F2;color:var(--missing);border:1px solid #D5DCDF;}
+  .state h4{font-family:'Fraunces',serif;font-size:17px;margin:0 0 6px;color:var(--ink);}
+  .state p{font-size:13.5px;margin:0;color:#33454d;}
+  .state .demo{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px;font-size:12.5px;color:var(--muted);}
+  .state .demo b{color:var(--ink);}
+
+  footer{background:var(--ink-2);color:#9FB4BF;padding:38px 0;font-size:13px;}
+  footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;}
+  footer b{color:#C6D6DF;}
+
+  @media(max-width:760px){ .states{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">StockScore · Plan Update — Scoring &amp; Freshness</p>
+    <h1>Tunable weights,<br><span class="green">never a blank section.</span></h1>
+    <p class="lede">Three linked changes: an Ownership &amp; Flows agent that can veto the score, not just nudge it; a report where every section always shows something — fresh, stale-but-labelled, or an honest "no data"; and one external config that makes every weight, threshold, and red-flag rule tunable without touching code.</p>
+    <div class="hero-meta">
+      <span class="chip">Ownership &amp; Flows agent</span>
+      <span class="chip">Always-populated sections</span>
+      <span class="chip">Config-driven weights</span>
+      <span class="chip">Red-flag overrides</span>
+    </div>
+  </div>
+</header>
+
+<!-- 1. OWNERSHIP AGENT -->
+<section id="ownership">
+  <div class="wrap">
+    <p class="kicker"><span class="num">01</span> New agent</p>
+    <h2>Ownership &amp; Flows — the agent that can veto</h2>
+    <p>One agent, two official free feeds. It lands in <code>EquityAnalyzer</code> (and F&amp;O inherits it through the underlying; commodities never run it). It's almost entirely deterministic — every signal is a number — so it sits in the data plane, with at most a one-line LLM narrative.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Feed</th><th>What it computes</th><th>Cadence / storage</th><th>Source</th></tr></thead>
+        <tbody>
+          <tr><td><b>Block &amp; bulk deals</b></td><td>Net accumulation vs. distribution, deal size, recognizable buyers/sellers</td><td>Event stream → <b>append daily</b> (like news)</td><td class="mono">NSE / BSE daily reports</td></tr>
+          <tr><td><b>Shareholding pattern</b></td><td>QoQ deltas: promoter holding, <b>promoter pledge %</b>, FII, DII</td><td>Quarterly → <b>cache per (ticker, quarter)</b></td><td class="mono">Exchange SHP filings (LODR)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <span class="tag">Threshold change to build against</span>
+      <p>SEBI raised the block-deal minimum from ₹10 cr to <strong>₹25 cr, effective 7 Dec 2025</strong>, with dual windows and ±3% bands. Practically: the block feed now shows fewer, larger trades and some volume shifts into the bulk feed — so read <strong>block + bulk as one combined flow signal</strong>, never either alone.</p>
+    </div>
+    <p>The agent feeds scoring in <strong>two</strong> places, and that duality is the point. Gentle signals (steady accumulation) go into a normal weighted dimension. Asymmetric risk signals get their own override layer — see §04.</p>
+  </div>
+</section>
+
+<!-- 2. FRESHNESS -->
+<section id="freshness">
+  <div class="wrap">
+    <p class="kicker"><span class="num">02</span> Report policy</p>
+    <h2>Every section always shows something</h2>
+    <p>The old design let a section vanish when data was missing. New rule: <strong>a section is never empty.</strong> It renders in one of three states, and the state itself is honest information — a reader always knows both the data and how much to trust it. This just upgrades the existing <code>coverage</code> flag from a boolean to a status.</p>
+
+    <div class="states">
+      <div class="state">
+        <span class="badge fresh">● Fresh</span>
+        <h4>Within threshold</h4>
+        <p>Data is newer than the section's max-age. Render normally, full scoring weight.</p>
+        <p class="demo"><b>Consensus</b><br>18 analysts · target ₹1,420<br><span style="color:var(--fresh)">as of 2 days ago</span></p>
+      </div>
+      <div class="state">
+        <span class="badge stale">◐ Stale</span>
+        <h4>Old but shown</h4>
+        <p>Past threshold, so show the <em>last known</em> value with a visible age badge. Contributes to the score at a <b>decayed</b> weight, and lowers confidence.</p>
+        <p class="demo"><b>Shareholding</b><br>Promoter 51.2% · pledge 3%<br><span style="color:var(--stale)">as of Q2 FY25 · ~8 mo old</span></p>
+      </div>
+      <div class="state">
+        <span class="badge missing">○ No data</span>
+        <h4>Never available</h4>
+        <p>Genuinely nothing on record (e.g. no analyst coverage). Still a section — an explicit empty state, excluded from the weighted sum, flagged in confidence.</p>
+        <p class="demo"><b>Analyst consensus</b><br><span style="color:var(--missing)">No coverage found for this stock</span></p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <span class="tag">Why this is nearly free to build</span>
+      <p>You already persist every run and normalize the queryable tables, so the "last known value" is always one query away — pull the most recent SHP even when this quarter's isn't filed yet. The section renders that, stamped with its real <code>as_of</code>. The three states map cleanly onto data you already have: <code>fresh</code> / <code>stale</code> / <code>missing</code> is just <code>now − as_of</code> against a per-section threshold from the config.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 3. CONFIG -->
+<section id="config">
+  <div class="wrap">
+    <p class="kicker"><span class="num">03</span> The tunable knob</p>
+    <h2>One config governs weights, freshness, and overrides</h2>
+    <p>The personal plan hard-coded the rubric weights and called them "your opinion." This replaces that with an external, validated config — because weights <em>are</em> an opinion you'll want to tune and backtest without redeploying, and each asset class needs its own profile. One file, loaded at run start, validated on load.</p>
+    <pre><span class="c"># scoring.yaml — the single tunable surface</span>
+<span class="y">profiles</span>:
+  <span class="y">equity</span>:
+    <span class="y">weights</span>:                <span class="c"># validated: must sum to 100</span>
+      fundamentals: <span class="s">20</span>
+      results:      <span class="s">16</span>
+      valuation:    <span class="s">16</span>
+      technicals:   <span class="s">11</span>
+      consensus:    <span class="s">11</span>
+      peers:        <span class="s">9</span>
+      news:         <span class="s">7</span>
+      ownership_flows: <span class="s">10</span>    <span class="c"># NEW dimension</span>
+    <span class="y">freshness_days</span>:         <span class="c"># max age before a section is "stale"</span>
+      news: <span class="s">30</span>
+      shp: <span class="s">100</span>
+      fundamentals: <span class="s">120</span>
+      block_deals: <span class="s">90</span>
+      consensus: <span class="s">45</span>
+    <span class="y">staleness_decay</span>: <span class="s">0.5</span>    <span class="c"># stale sections count at 50% weight</span>
+    <span class="y">overrides</span>:              <span class="c"># red-flag layer, applied OUTSIDE the weighted sum</span>
+      promoter_pledge_spike: { trigger_delta_pp: <span class="s">5</span>,  action: cap,     ceiling: <span class="s">4</span> }
+      promoter_exit:         { trigger_delta_pp: <span class="s">-2</span>, action: penalty, points: <span class="s">-1.5</span> }
+  <span class="y">commodity</span>:              <span class="c"># the reweight from the multi-asset doc — just another profile</span>
+    <span class="y">weights</span>: { technicals: <span class="s">45</span>, news: <span class="s">30</span>, macro: <span class="s">25</span> }
+    <span class="y">freshness_days</span>: { news: <span class="s">14</span> }</pre>
+    <pre><span class="c"># loaded + validated once; bad config fails loudly, never silently mis-scores</span>
+<span class="k">class</span> <span class="f">Profile</span>(BaseModel):
+    weights: dict[str, float]
+    freshness_days: dict[str, int]
+    staleness_decay: float = <span class="s">0.5</span>
+    overrides: dict[str, Override] = {}
+    <span class="k">@field_validator</span>(<span class="s">"weights"</span>)
+    <span class="k">def</span> <span class="f">_sum_100</span>(cls, w):
+        <span class="k">assert</span> abs(sum(w.values()) - <span class="s">100</span>) < <span class="s">0.01</span>, <span class="s">"weights must sum to 100"</span>
+        <span class="k">return</span> w</pre>
+    <div class="callout">
+      <span class="tag">Design payoff</span>
+      <p>The commodity "reweight" and the equity rubric stop being different code paths — they're just two profiles in one file. Adding a new dimension, retuning after a bad call, or running a weight backtest never touches <code>scoring.py</code>. For the product version, move this same schema into a DB row with a reload endpoint; for personal, it's a file re-read per run.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4. SCORING WIRED -->
+<section id="scoring">
+  <div class="wrap">
+    <p class="kicker"><span class="num">04</span> How it all meets</p>
+    <h2>Freshness-weighted base, then the override veto</h2>
+    <p>The three pieces converge in <code>scoring.py</code>. The key subtlety: the base score <strong>renormalizes over what's actually present</strong>, weighted by freshness — so missing sections don't silently drag the score toward zero, and stale ones count for less rather than counting fully or not at all. Then the red-flag overrides act on top, able to cap or dock the result outside the smoothing.</p>
+    <pre><span class="k">def</span> <span class="f">score</span>(ev, profile: Profile) -> Score:
+    num = den = <span class="s">0.0</span>
+    <span class="k">for</span> dim, w <span class="k">in</span> profile.weights.items():
+        sub = RUBRIC[dim](ev)                     <span class="c"># 0–100, deterministic</span>
+        f   = freshness_factor(ev, dim, profile)  <span class="c"># 1.0 fresh · decay if stale · 0 if missing</span>
+        <span class="k">if</span> f > <span class="s">0</span>:
+            num += sub * w * f; den += w * f      <span class="c"># renormalize over present+fresh</span>
+    band = to_band(num / den) <span class="k">if</span> den <span class="k">else</span> <span class="k">None</span>  <span class="c"># "insufficient data" if truly empty</span>
+
+    band, notes = apply_overrides(band, ev, profile.overrides)  <span class="c"># red flags cap/dock</span>
+    conf = confidence(ev, profile)                <span class="c"># stale/missing sections lower it</span>
+    <span class="k">return</span> Score(band=band, confidence=conf, subscores=..., override_notes=notes)</pre>
+    <div class="callout warn">
+      <span class="tag">The override layer is a guardrail, not a weight</span>
+      <p>A promoter pledge spike or a promoter exit is too important to average away against strong fundamentals — so it lives <em>outside</em> the weighted sum, in the same spirit as the numeric fact-check. It caps or docks the band and writes its reason into <code>override_notes</code>, which the report surfaces verbatim. Good news stays a weighted nudge; specific risks get a veto.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4b. VALUATION RULE -->
+<section id="valuation">
+  <div class="wrap">
+    <p class="kicker"><span class="num">05</span> Filling a stub</p>
+    <h2>The valuation sub-score, made concrete</h2>
+    <p>Every rubric dimension was written as <code>rule(ev) → 0–100</code> but left as a placeholder. Here's the first one fully specified — and it doubles as the template for the rest. Valuation is deliberately <strong>relative</strong>: it never projects the future (no DCF, no assumed growth — that's exactly the assumption-driven guesswork an automated scorer would hallucinate), only compares the multiples you <em>fetched</em> against two factual anchors.</p>
+
+    <h3>Inputs — all fetched facts</h3>
+    <p>Current multiples (<b>P/E</b>, <b>P/B</b>, <b>EV/EBITDA</b>, chosen per sector), each measured against two anchors: the stock's <b>own 5-year median</b> of that multiple (is it cheap versus its own history?) and the <b>peer-set median</b> (is it cheap versus similar companies?). Median, not mean, so one outlier peer can't skew it.</p>
+
+    <h3>The mapping — ratio to points</h3>
+    <p>For each multiple, compute <code>ratio = current / anchor</code>. Below 1 = trading cheaper than the anchor = higher score; above 1 = pricier = lower score. A bounded linear map turns each ratio into 0–100, pinned so that "fairly valued" (ratio 1) sits at 50:</p>
+    <pre><span class="k">def</span> <span class="f">pair_score</span>(current, anchor, k=<span class="s">80</span>) -> float | <span class="k">None</span>:
+    <span class="k">if</span> anchor <span class="k">is None</span> <span class="k">or</span> current <span class="k">is None</span> <span class="k">or</span> current <= <span class="s">0</span>:
+        <span class="k">return None</span>                       <span class="c"># e.g. negative P/E (losses) → not scored, not faked</span>
+    ratio = current / anchor
+    <span class="k">return</span> clamp(<span class="s">50</span> - (ratio - <span class="s">1</span>) * k, <span class="s">0</span>, <span class="s">100</span>)
+<span class="c">#  ratio 0.5 → 90 (very cheap) · 1.0 → 50 (fair) · 1.5 → 10 · ≥1.6 → 0 (clamped)</span>
+
+<span class="k">def</span> <span class="f">valuation_rule</span>(ev, cfg) -> float | <span class="k">None</span>:
+    pairs = []
+    <span class="k">for</span> m <span class="k">in</span> cfg.multiples_for(ev.sector):      <span class="c"># which multiples apply, from config</span>
+        cur = ev.multiples[m]
+        pairs += [pair_score(cur, ev.own_median[m]),   <span class="c"># own-history anchor</span>
+                  pair_score(cur, ev.peer_median[m])]  <span class="c"># peer anchor</span>
+    scored = [p <span class="k">for</span> p <span class="k">in</span> pairs <span class="k">if</span> p <span class="k">is not None</span>]
+    <span class="k">return</span> mean(scored) <span class="k">if</span> scored <span class="k">else None</span>   <span class="c"># None → coverage handles it, not a 0</span></pre>
+
+    <h3>A worked pass</h3>
+    <p>Stock P/E 18, own 5-yr median 25, peer median 22. Own ratio 0.72 → score ≈ 72; peer ratio 0.82 → score ≈ 65. Average ≈ <b>68</b> — moderately cheap on both anchors. Fold EV/EBITDA in the same way and average. The number is entirely traceable to fetched multiples; nothing is projected.</p>
+
+    <div class="callout warn">
+      <span class="tag">Cheap ≠ good: the value trap</span>
+      <p>A low multiple can mean the market expects <em>earnings to fall</em>, not that it's a bargain. Don't patch this inside the valuation rule — keep dimensions independent and let the <em>rubric combination</em> resolve it: low valuation score + strong fundamentals/results = genuinely cheap; low valuation + deteriorating fundamentals = a trap the other dimensions drag down. Valuation answers "is it cheap?", not "is it good?" — those are different questions on purpose.</p>
+    </div>
+    <div class="callout">
+      <span class="tag">What's new in config, and the edge cases</span>
+      <p>New tunables in <code>scoring.yaml</code>: the sensitivity <code>k</code>, the own-vs-peer weight, and the per-sector multiple list (P/B for banks, EV/EBITDA where leverage varies, P/E dropped when earnings are negative). Edge cases handled honestly rather than fudged — negative/NA multiples return <code>None</code> and simply aren't averaged; a newly listed stock with no 5-year history falls back to the peer anchor with lower confidence; extreme ratios clamp to 0/100 and flag for review.</p>
+    </div>
+    <p class="muted">The other stubs — fundamentals, technicals, results-trajectory, consensus, peers, ownership-flows — follow this same shape: fetched facts → a bounded rule → 0–100, with <code>None</code> for genuinely-absent inputs so freshness/coverage stays in charge.</p>
+  </div>
+</section>
+
+<!-- 6. WHAT CHANGED -->
+<section id="delta">
+  <div class="wrap">
+    <p class="kicker"><span class="num">06</span> What this supersedes</p>
+    <h2>Applied to the existing plan</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Earlier plan said</th><th>Now</th></tr></thead>
+        <tbody>
+          <tr><td>Seven rubric dimensions, hard-coded weights</td><td>Eight dimensions (adds <code>ownership_flows</code>), weights in <code>scoring.yaml</code>, tunable + validated</td></tr>
+          <tr><td>Missing dimension → section dropped, confidence lowered</td><td>Section always rendered as fresh / <b>stale-but-shown</b> / explicit no-data</td></tr>
+          <tr><td>LLM nudge ±1 band</td><td>Unchanged — <b>plus</b> a config-driven red-flag override that can cap/dock the band</td></tr>
+          <tr><td><code>coverage: dict[str,bool]</code> in the evidence store</td><td><code>coverage: dict[str, Status]</code> where Status ∈ fresh/stale/missing, with <code>as_of</code></td></tr>
+          <tr><td>EquityAnalyzer: 6 agent groups</td><td>Adds the Ownership &amp; Flows agent (multi-asset doc updated)</td></tr>
+          <tr><td>Rubric dimensions were <code>rule(ev)</code> stubs</td><td>Valuation fully specified (relative multiples vs own + peer medians); template for the rest</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <span class="tag">Net effect</span>
+      <p>The report is always structurally complete and honest about age; the score is computed only over data that exists, discounted by how stale it is; specific ownership risks can veto rather than be diluted; and the entire scoring behaviour is one YAML file you can tune, diff, and backtest.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div><b>StockScore · Scoring Config &amp; Freshness</b><br>Source of truth for weights, freshness, and overrides</div>
+    <div>Tune in <code>scoring.yaml</code>. Never render a blank section.<br>Good news nudges; named risks veto.</div>
+  </div>
+</footer>
+
+</body>
+</html>

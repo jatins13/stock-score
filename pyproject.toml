@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+# Without this, flat-layout auto-discovery sees both `stockscore/` and `tests/`
+# at the root and refuses to guess ("Multiple top-level packages discovered").
+[tool.setuptools]
+packages = [
+    "stockscore",
+    "stockscore.sources",
+    "stockscore.compute",
+    "stockscore.reason",
+    "stockscore.jobs",
+]
+
+[project]
+name = "stockscore"
+version = "0.1.0"
+description = "Multi-agent stock analysis — deterministic data plane first"
+requires-python = ">=3.12"
+dependencies = [
+    # data plane
+    "yfinance>=1.5",
+    "kiteconnect>=5.2",  # official feed; optional at runtime (isolated in sources/kite.py)
+    "pandas>=2.2",
+    "numpy>=2.0",
+    # the seam: typed contracts everywhere
+    "pydantic>=2.9",
+    "pydantic-settings>=2.5",
+    # store (doc 3 §01: Postgres from the very first commit)
+    "psycopg[binary]>=3.2",
+    # news + LLM (build-plan Steps 3-4)
+    "requests>=2.32",
+    "anthropic>=0.40",
+    # second reasoning provider; optional at runtime (a missing SDK degrades to
+    # OfflineReasoner in reason/__init__.py), listed for the same reason
+    # kiteconnect is — a fresh install should be able to reach every seam.
+    "google-genai>=2.0",
+    "pdfplumber>=0.11",
+    # config
+    "pyyaml>=6.0",
+    # report
+    "matplotlib>=3.9",
+]
+
+[project.optional-dependencies]
+# HTML -> PDF. Needs system libs (macOS: brew install pango gdk-pixbuf libffi).
+# Deliberately optional so a missing brew formula never blocks a run.
+pdf = ["weasyprint>=62"]
+# The local UI (stockscore/web.py). Optional because the pipeline is a CLI and
+# stays one — nothing outside that module imports these, so a machine that only
+# ever runs the cron never installs a web server.
+web = ["fastapi>=0.115", "uvicorn>=0.30"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

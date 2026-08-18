@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multi-Agent Stock Analysis — Architecture &amp; Guardrails</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0B2942;        /* deep navy */
+    --ink-2:#071E30;      /* darker navy */
+    --navy:#14395C;
+    --emerald:#177E5E;    /* accent green */
+    --emerald-dk:#0F5C44;
+    --emerald-soft:#E6F1EC;
+    --paper:#FBFAF7;
+    --panel:#F2F5F4;
+    --panel-2:#EAF0EE;
+    --line:#DBE4E1;
+    --line-2:#C7D3CF;
+    --muted:#5A6B72;
+    --amber:#B45309;
+    --amber-soft:#FBF1E4;
+    --red:#9A3324;
+    --code-bg:#0E2233;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);
+    font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px;margin:0 auto;padding:0 28px;}
+
+  /* ---------- Hero ---------- */
+  header.hero{
+    background:linear-gradient(160deg,var(--ink-2) 0%,var(--ink) 55%,var(--navy) 100%);
+    color:#EAF1F5;padding:64px 0 56px;position:relative;overflow:hidden;
+  }
+  header.hero::after{
+    content:"";position:absolute;right:-120px;top:-120px;width:420px;height:420px;
+    background:radial-gradient(circle,rgba(23,126,94,.28),transparent 70%);
+  }
+  .hero .wrap{position:relative;z-index:2;}
+  .eyebrow{
+    font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.22em;
+    text-transform:uppercase;color:#7FD4B4;margin:0 0 18px;
+  }
+  h1{
+    font-family:'Fraunces',Georgia,serif;font-weight:600;
+    font-size:clamp(32px,5vw,52px);line-height:1.05;margin:0 0 18px;letter-spacing:-.01em;
+  }
+  h1 .green{color:#7FD4B4;font-style:italic;}
+  .lede{font-size:18px;max-width:720px;color:#C6D6DF;margin:0 0 26px;}
+  .hero-meta{display:flex;flex-wrap:wrap;gap:10px;}
+  .chip{
+    font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.02em;
+    border:1px solid rgba(127,212,180,.35);color:#BFE6D6;border-radius:999px;
+    padding:6px 13px;background:rgba(23,126,94,.10);
+  }
+
+  /* ---------- Section scaffolding ---------- */
+  section{padding:52px 0;border-bottom:1px solid var(--line);}
+  section:last-of-type{border-bottom:none;}
+  .kicker{
+    font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.2em;
+    text-transform:uppercase;color:var(--emerald);margin:0 0 10px;display:flex;align-items:center;gap:12px;
+  }
+  .kicker .num{color:var(--line-2);}
+  h2{
+    font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,34px);
+    line-height:1.12;margin:0 0 16px;letter-spacing:-.01em;color:var(--ink);
+  }
+  h3{
+    font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:21px;margin:32px 0 10px;color:var(--ink);
+  }
+  p{margin:0 0 16px;}
+  .muted{color:var(--muted);}
+  a{color:var(--emerald-dk);}
+  strong{color:var(--ink);font-weight:600;}
+
+  /* ---------- Callouts ---------- */
+  .callout{
+    border-left:3px solid var(--emerald);background:var(--emerald-soft);
+    padding:18px 22px;border-radius:0 10px 10px 0;margin:22px 0;
+  }
+  .callout.warn{border-left-color:var(--amber);background:var(--amber-soft);}
+  .callout .tag{
+    font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--emerald-dk);font-weight:600;display:block;margin-bottom:6px;
+  }
+  .callout.warn .tag{color:var(--amber);}
+  .callout p:last-child{margin-bottom:0;}
+
+  /* ---------- Diagram ---------- */
+  .diagram-frame{
+    background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px;margin:8px 0 4px;
+    box-shadow:0 1px 0 rgba(11,41,66,.04);
+  }
+  .diagram-frame svg{width:100%;height:auto;display:block;}
+  figcaption{font-size:13px;color:var(--muted);margin-top:12px;text-align:center;}
+
+  /* ---------- Agent cards ---------- */
+  .agents{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:24px;}
+  .agent{
+    background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 20px 18px;position:relative;
+  }
+  .agent .idx{
+    font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--emerald);font-weight:500;
+  }
+  .agent h4{
+    font-family:'Fraunces',serif;font-size:19px;font-weight:600;margin:2px 0 6px;color:var(--ink);
+  }
+  .agent .plane{
+    display:inline-block;font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.1em;
+    text-transform:uppercase;padding:3px 8px;border-radius:5px;margin-bottom:10px;
+  }
+  .plane.det{background:var(--panel-2);color:var(--navy);border:1px solid var(--line-2);}
+  .plane.llm{background:#EEE7F5;color:#5B3A82;border:1px solid #D8C9EA;}
+  .agent p{font-size:14.5px;margin:0 0 10px;color:#33454d;}
+  .agent .src{font-size:13px;color:var(--muted);border-top:1px dashed var(--line);padding-top:9px;margin-top:auto;}
+  .agent .src b{color:var(--emerald-dk);font-weight:600;}
+
+  /* ---------- Tables ---------- */
+  .table-scroll{overflow-x:auto;margin:20px 0;border:1px solid var(--line);border-radius:12px;}
+  table{border-collapse:collapse;width:100%;font-size:14px;min-width:620px;}
+  th,td{text-align:left;padding:12px 15px;border-bottom:1px solid var(--line);vertical-align:top;}
+  thead th{
+    background:var(--ink);color:#DCE7EC;font-family:'JetBrains Mono',monospace;
+    font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:500;border-bottom:none;
+  }
+  tbody tr:last-child td{border-bottom:none;}
+  tbody tr:nth-child(even){background:var(--panel);}
+  td b{color:var(--ink);}
+  .yes{color:var(--emerald-dk);font-weight:600;}
+  .no{color:var(--red);font-weight:600;}
+  .part{color:var(--amber);font-weight:600;}
+  .mono{font-family:'JetBrains Mono',monospace;font-size:12.5px;}
+
+  /* ---------- Score band ---------- */
+  .rubric-total{
+    background:var(--ink);color:#EAF1F5;border-radius:12px;padding:22px 24px;margin-top:18px;
+    display:flex;gap:22px;align-items:center;flex-wrap:wrap;
+  }
+  .rubric-total .big{font-family:'Fraunces',serif;font-size:46px;font-weight:600;color:#7FD4B4;line-height:1;}
+  .rubric-total p{margin:0;color:#C6D6DF;font-size:14.5px;}
+
+  /* ---------- Guardrail list ---------- */
+  .guards{counter-reset:g;margin-top:22px;}
+  .guard{
+    display:grid;grid-template-columns:44px 1fr;gap:16px;padding:16px 0;border-bottom:1px solid var(--line);
+  }
+  .guard:last-child{border-bottom:none;}
+  .guard .g-num{
+    counter-increment:g;font-family:'JetBrains Mono',monospace;font-weight:500;
+    color:var(--emerald);font-size:14px;
+  }
+  .guard .g-num::before{content:"G" counter(g,decimal-leading-zero);}
+  .guard h4{font-family:'Inter',sans-serif;font-size:16px;font-weight:600;margin:0 0 4px;color:var(--ink);}
+  .guard p{font-size:14.5px;margin:0;color:#33454d;}
+
+  /* ---------- Report pages ---------- */
+  .pages{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px;}
+  .page{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;}
+  .page .ph{background:var(--emerald);color:#fff;padding:10px 16px;font-family:'JetBrains Mono',monospace;
+    font-size:11px;letter-spacing:.1em;text-transform:uppercase;}
+  .page ul{margin:0;padding:16px 16px 18px 32px;font-size:14px;color:#33454d;}
+  .page li{margin-bottom:8px;}
+
+  /* ---------- Phases ---------- */
+  .phase{display:grid;grid-template-columns:120px 1fr;gap:20px;padding:18px 0;border-bottom:1px solid var(--line);}
+  .phase:last-child{border-bottom:none;}
+  .phase .p-label{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--emerald-dk);font-weight:500;}
+  .phase .p-label span{display:block;color:var(--muted);font-size:12px;margin-top:3px;}
+  .phase h4{margin:0 0 6px;font-size:16px;color:var(--ink);}
+  .phase p{margin:0;font-size:14.5px;color:#33454d;}
+
+  code{font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--panel-2);
+    padding:2px 6px;border-radius:4px;color:var(--emerald-dk);}
+  pre{background:var(--code-bg);color:#D6E6DE;border-radius:10px;padding:18px 20px;overflow-x:auto;
+    font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.55;margin:18px 0;}
+  pre .k{color:#7FD4B4;}
+  pre .c{color:#6E8894;font-style:italic;}
+  pre .s{color:#E0B36B;}
+
+  footer{background:var(--ink-2);color:#9FB4BF;padding:38px 0;font-size:13px;}
+  footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;}
+  footer b{color:#C6D6DF;}
+
+  @media(max-width:720px){
+    .agents,.pages{grid-template-columns:1fr;}
+    .phase{grid-template-columns:1fr;gap:6px;}
+    .guard{grid-template-columns:34px 1fr;gap:12px;}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Veda · System Design Note</p>
+    <h1>A multi-agent workflow for<br><span class="green">equity analysis</span>, built to not lie.</h1>
+    <p class="lede">Eight cooperating agents fetch, compute, and reason over a single stock, then produce a scored three-page report. The whole design is organised around one principle: the machine that <em>writes</em> the numbers is never the machine that <em>invents</em> them.</p>
+    <div class="hero-meta">
+      <span class="chip">India-first · NSE/BSE</span>
+      <span class="chip">Free / low-cost sources</span>
+      <span class="chip">Score 1–10 + confidence</span>
+      <span class="chip">Anti-hallucination by construction</span>
+    </div>
+  </div>
+</header>
+
+<!-- ============ 1. PHILOSOPHY ============ -->
+<section id="philosophy">
+  <div class="wrap">
+    <p class="kicker"><span class="num">01</span> Design spine</p>
+    <h2>Split the system into a data plane and a reasoning plane</h2>
+    <p>The single most important decision is refusing to let an LLM produce a number. Most stock-analysis hallucinations aren't the model being creative — they're the model <em>recalling</em> a plausible P/E or revenue figure from training data instead of the real, current one. You remove that failure mode structurally rather than prompting against it.</p>
+    <p><strong>Deterministic data plane.</strong> Prices, ratios, technicals, peer metrics, and consensus figures are fetched from APIs or computed by ordinary code. No language model touches them. A technical indicator like RSI is a formula over OHLCV, not a thing to "ask" a model about.</p>
+    <p><strong>LLM reasoning plane.</strong> Language models are used only where judgement and language are the point: reading a quarterly results PDF, summarising sentiment across stored news, and writing the final narrative. Even here they operate <em>over</em> supplied evidence — they never reach for outside knowledge.</p>
+    <div class="callout">
+      <span class="tag">The rule that makes everything else work</span>
+      <p>Every figure in the final report is traceable to a fetched artifact with a source, a URL, and an <code>as_of</code> timestamp. If a number can't be traced, it doesn't ship. The LLM's job is to arrange traceable facts into prose — not to supply facts.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2. ARCHITECTURE ============ -->
+<section id="architecture">
+  <div class="wrap">
+    <p class="kicker"><span class="num">02</span> Topology</p>
+    <h2>How the agents fit together</h2>
+    <p>An orchestrator receives a ticker, fans out to the fetch/compute agents in parallel, and collects everything into a single structured <strong>Evidence Store</strong> for that run. The reasoning agents read from that store; the scorer and report renderer read from it too. Guardrails sit as a band across the whole pipeline, not as an afterthought at the end.</p>
+
+    <figure class="diagram-frame">
+      <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif">
+        <defs>
+          <marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+            <path d="M0,0 L9,4.5 L0,9 Z" fill="#14395C"/>
+          </marker>
+          <style>
+            .box{fill:#fff;stroke:#C7D3CF;stroke-width:1.4;rx:10;}
+            .lab{font-size:13px;fill:#0B2942;font-weight:600;}
+            .sub{font-size:10.5px;fill:#5A6B72;}
+            .hd{font-size:11px;fill:#177E5E;font-weight:700;letter-spacing:.08em;font-family:'JetBrains Mono',monospace;}
+            .flow{stroke:#14395C;stroke-width:1.5;fill:none;marker-end:url(#arr);}
+            .det{fill:#F2F5F4;stroke:#C7D3CF;}
+            .llm{fill:#EEE7F5;stroke:#D8C9EA;}
+          </style>
+        </defs>
+
+        <!-- Orchestrator -->
+        <rect x="360" y="18" width="240" height="52" rx="10" fill="#0B2942"/>
+        <text x="480" y="42" text-anchor="middle" class="lab" fill="#fff">Orchestrator</text>
+        <text x="480" y="58" text-anchor="middle" class="sub" fill="#9FC7B7">per-ticker run · parallel fan-out · idempotent</text>
+
+        <!-- Data plane header -->
+        <text x="40" y="104" class="hd">DETERMINISTIC DATA PLANE</text>
+        <!-- 5 det agents -->
+        <g>
+          <rect x="40"  y="116" width="160" height="66" rx="10" class="det"/>
+          <text x="120" y="142" text-anchor="middle" class="lab">Price / History</text>
+          <text x="120" y="160" text-anchor="middle" class="sub">5yr OHLCV · adjusted</text>
+
+          <rect x="216" y="116" width="160" height="66" rx="10" class="det"/>
+          <text x="296" y="142" text-anchor="middle" class="lab">Technicals</text>
+          <text x="296" y="160" text-anchor="middle" class="sub">derived from OHLCV</text>
+
+          <rect x="392" y="116" width="160" height="66" rx="10" class="det"/>
+          <text x="472" y="142" text-anchor="middle" class="lab">Fundamentals</text>
+          <text x="472" y="160" text-anchor="middle" class="sub">statements · ratios</text>
+
+          <rect x="568" y="116" width="160" height="66" rx="10" class="det"/>
+          <text x="648" y="142" text-anchor="middle" class="lab">Peer Set</text>
+          <text x="648" y="160" text-anchor="middle" class="sub">sector · relative</text>
+
+          <rect x="744" y="116" width="176" height="66" rx="10" class="det"/>
+          <text x="832" y="142" text-anchor="middle" class="lab">Consensus</text>
+          <text x="832" y="160" text-anchor="middle" class="sub">ratings · targets (num.)</text>
+        </g>
+
+        <!-- LLM plane header -->
+        <text x="40" y="222" class="hd" fill="#5B3A82">LLM REASONING PLANE</text>
+        <g>
+          <rect x="120" y="234" width="220" height="66" rx="10" class="llm"/>
+          <text x="230" y="260" text-anchor="middle" class="lab">Quarterly Results Reader</text>
+          <text x="230" y="278" text-anchor="middle" class="sub">last 4 result PDFs → structured</text>
+
+          <rect x="620" y="234" width="220" height="66" rx="10" class="llm"/>
+          <text x="730" y="260" text-anchor="middle" class="lab">News / Sentiment</text>
+          <text x="730" y="278" text-anchor="middle" class="sub">reads stored corpus</text>
+        </g>
+
+        <!-- Evidence store -->
+        <rect x="250" y="336" width="460" height="58" rx="10" fill="#177E5E"/>
+        <text x="480" y="361" text-anchor="middle" class="lab" fill="#fff">Evidence Store</text>
+        <text x="480" y="379" text-anchor="middle" class="sub" fill="#CDEBE0">structured · timestamped · every field carries {source, url, as_of}</text>
+
+        <!-- Scorer -->
+        <rect x="180" y="446" width="260" height="60" rx="10" fill="#0B2942"/>
+        <text x="310" y="472" text-anchor="middle" class="lab" fill="#fff">Scoring Engine</text>
+        <text x="310" y="490" text-anchor="middle" class="sub" fill="#9FC7B7">deterministic base + bounded LLM</text>
+
+        <!-- Report -->
+        <rect x="520" y="446" width="260" height="60" rx="10" fill="#14395C"/>
+        <text x="650" y="472" text-anchor="middle" class="lab" fill="#fff">3-Page Report</text>
+        <text x="650" y="490" text-anchor="middle" class="sub" fill="#9FC7B7">verdict · evidence · sources</text>
+
+        <!-- News store side -->
+        <rect x="620" y="316" width="220" height="0" fill="none"/>
+
+        <!-- Flows: orchestrator down to agents -->
+        <path class="flow" d="M420,70 C300,86 160,96 120,114"/>
+        <path class="flow" d="M456,70 C400,90 320,98 296,114"/>
+        <path class="flow" d="M480,70 L474,114"/>
+        <path class="flow" d="M516,70 C580,90 630,98 648,114"/>
+        <path class="flow" d="M552,70 C700,86 800,96 832,114"/>
+        <path class="flow" d="M470,70 C300,150 200,190 230,232"/>
+        <path class="flow" d="M540,70 C760,150 820,190 730,232"/>
+
+        <!-- Flows: agents into evidence store -->
+        <path class="flow" d="M120,182 C120,300 250,320 320,334"/>
+        <path class="flow" d="M296,182 C296,290 340,318 380,334"/>
+        <path class="flow" d="M472,182 L474,334"/>
+        <path class="flow" d="M648,182 C648,290 600,318 560,334"/>
+        <path class="flow" d="M832,182 C832,300 700,320 630,334"/>
+        <path class="flow" d="M230,300 C260,318 300,326 350,334"/>
+        <path class="flow" d="M730,300 C700,318 660,326 610,334"/>
+
+        <!-- Evidence store to scorer + report -->
+        <path class="flow" d="M400,394 C360,414 330,428 320,444"/>
+        <path class="flow" d="M560,394 C600,414 630,428 645,444"/>
+        <path class="flow" d="M440,476 L518,476"/>
+      </svg>
+      <figcaption>Fan-out fetch &amp; compute → single evidence store → deterministic scoring → rendered report. Guardrails (§05) apply at every arrow.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============ 3. AGENTS ============ -->
+<section id="agents">
+  <div class="wrap">
+    <p class="kicker"><span class="num">03</span> The eight agents</p>
+    <h2>What each agent does, and where it draws from</h2>
+    <p class="muted">Five agents are deterministic (code + APIs); three use an LLM but only over evidence you hand them. Note that "agent" here is an orchestration role, not a licence to add a language model everywhere.</p>
+
+    <div class="agents">
+      <div class="agent">
+        <span class="idx">01</span> <span class="plane det">Deterministic</span>
+        <h4>Price &amp; History</h4>
+        <p>Pulls up to 5 years of split/dividend-adjusted daily OHLCV. Cached hard — fetch full history once, then only append recent bars.</p>
+        <p class="src"><b>Source:</b> NSE/BSE bhavcopy archive (official EOD) as the spine; a market-data API for adjusted series and gap-fill.</p>
+      </div>
+      <div class="agent">
+        <span class="idx">02</span> <span class="plane det">Deterministic</span>
+        <h4>Technicals</h4>
+        <p>Computes SMA/EMA, RSI, MACD, Bollinger, ATR, 52-week position, volume trend — entirely from the OHLCV above. No external call, no model.</p>
+        <p class="src"><b>Source:</b> derived in-process (<code>ta</code>/pandas-ta or a Java TA lib). Deterministic ⇒ un-hallucinable.</p>
+      </div>
+      <div class="agent">
+        <span class="idx">03</span> <span class="plane det">Deterministic</span>
+        <h4>Fundamentals</h4>
+        <p>Income statement, balance sheet, cash flow, plus the ratios you care about (growth, margins, ROE/ROCE, leverage, valuation multiples).</p>
+        <p class="src"><b>Source:</b> a fundamentals API where India coverage exists; company filings on the exchanges as the official fallback.</p>
+      </div>
+      <div class="agent">
+        <span class="idx">04</span> <span class="plane llm">LLM-assisted</span>
+        <h4>Quarterly Results Reader</h4>
+        <p>Fetches the last 4 quarterly result PDFs / investor presentations and extracts a fixed schema: revenue, margins, EPS, segment notes, guidance, one-line management tone.</p>
+        <p class="src"><b>Source:</b> BSE/NSE corporate filings + company IR pages (official). Parsing model gets the PDF text as untrusted data only.</p>
+      </div>
+      <div class="agent">
+        <span class="idx">05</span> <span class="plane llm">LLM-assisted</span>
+        <h4>News &amp; Sentiment</h4>
+        <p>Reads your stored news corpus for the ticker over a window, clusters themes, and scores sentiment. Never invents events; only summarises what's stored.</p>
+        <p class="src"><b>Source:</b> your daily-ingested news DB (§04) — official announcements + reputable RSS.</p>
+      </div>
+      <div class="agent">
+        <span class="idx">06</span> <span class="plane det">Deterministic</span>
+        <h4>Analyst Consensus</h4>
+        <p>Aggregated ratings distribution, mean/median target vs. current price, recent upgrades/downgrades and estimate revisions — as <em>numbers</em>, not report prose.</p>
+        <p class="src"><b>Source:</b> a consensus-carrying API. <b>Honest caveat:</b> this is the hardest to get free for India — see §06.</p>
+      </div>
+      <div class="agent">
+        <span class="idx">07</span> <span class="plane det">Deterministic</span>
+        <h4>Peer Analysis</h4>
+        <p>Resolves a peer set by sector/industry, then builds a like-for-like table (valuation, growth, margins, returns) so the score is relative, not absolute.</p>
+        <p class="src"><b>Source:</b> exchange sector-index constituents for peer discovery; reuses the Fundamentals agent per peer.</p>
+      </div>
+      <div class="agent">
+        <span class="idx">08</span> <span class="plane llm">LLM-assisted</span>
+        <h4>Synthesis &amp; Narrative</h4>
+        <p>Consumes the full evidence store and writes the human-readable report: thesis, top positives, top risks, and the reasoning that connects sub-scores. Bounded and cited.</p>
+        <p class="src"><b>Source:</b> Evidence Store only. Prompt forbids any fact not present in the store.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4. NEWS STORAGE ============ -->
+<section id="news">
+  <div class="wrap">
+    <p class="kicker"><span class="num">04</span> The one thing you persist</p>
+    <h2>Daily news ingestion &amp; storage</h2>
+    <p>Everything else is fetched on demand, but news you accumulate. A daily job ingests official corporate announcements plus reputable RSS, deduplicates, and stores enough for both keyword and semantic retrieval at analysis time. This plays directly to your stack — Postgres with full-text search and <code>pgvector</code>.</p>
+    <pre><span class="c">-- Postgres: one durable news table, dedup on URL hash</span>
+<span class="k">CREATE TABLE</span> news_article (
+  id           bigserial <span class="k">PRIMARY KEY</span>,
+  isin         text,            <span class="c">-- link by ISIN, not just ticker</span>
+  ticker       text <span class="k">NOT NULL</span>,
+  source       text <span class="k">NOT NULL</span>,   <span class="c">-- 'BSE_ANNOUNCE', 'ET_RSS', ...</span>
+  is_official  boolean <span class="k">NOT NULL DEFAULT</span> false,
+  url          text <span class="k">NOT NULL</span>,
+  url_hash     text <span class="k">NOT NULL UNIQUE</span>, <span class="c">-- idempotent daily ingest</span>
+  headline     text <span class="k">NOT NULL</span>,
+  body_text    text,
+  category     text,            <span class="c">-- results, mgmt-change, order-win, litigation…</span>
+  published_at timestamptz <span class="k">NOT NULL</span>,
+  ingested_at  timestamptz <span class="k">NOT NULL DEFAULT</span> now(),
+  sentiment    real,            <span class="c">-- filled by the News agent, not at ingest</span>
+  tsv          tsvector,        <span class="c">-- keyword search</span>
+  embedding    vector(1024)     <span class="c">-- pgvector, semantic recall</span>
+);
+<span class="k">CREATE INDEX</span> ON news_article <span class="k">USING</span> gin(tsv);
+<span class="k">CREATE INDEX</span> ON news_article <span class="k">USING</span> ivfflat(embedding vector_cosine_ops);</pre>
+    <div class="callout">
+      <span class="tag">Why store, not summarise, at ingest time</span>
+      <p>Ingest is dumb on purpose: fetch, dedup, store raw. Sentiment and embeddings are computed lazily by the News agent so you can re-run analysis with improved models later without re-crawling. Prioritise <code>is_official</code> announcements — they're the ground truth that news articles merely report on.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5. DATA SOURCES ============ -->
+<section id="sources">
+  <div class="wrap">
+    <p class="kicker"><span class="num">05</span> Where the data comes from</p>
+    <h2>A free / low-cost source map — official where it exists</h2>
+    <p>Verified against current provider docs and tiers. The honest headline for India: <strong>prices and filings have solid official free sources; fundamentals and analyst consensus do not.</strong> Plan for the gap rather than pretending it isn't there.</p>
+
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr><th>Agent need</th><th>Recommended source</th><th>Official?</th><th>Free tier reality</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>Price &amp; 5yr history</b></td>
+            <td>NSE/BSE <b>bhavcopy</b> archive (daily EOD files); market-data API for adjusted series</td>
+            <td class="yes">Yes (exchange)</td>
+            <td>Bhavcopy is free &amp; authoritative. Pull full history once, append daily.</td>
+          </tr>
+          <tr>
+            <td><b>Quotes / adjusted OHLCV</b></td>
+            <td>Alpha Vantage · Finnhub · Twelve Data</td>
+            <td class="part">Licensed reseller</td>
+            <td>Alpha Vantage ≈ 25 calls/day, 5/min — prototyping only. Finnhub ≈ 60/min free but India depth is thin.</td>
+          </tr>
+          <tr>
+            <td><b>Fundamentals</b></td>
+            <td>FMP (global on paid) · Finnhub · exchange filings as fallback</td>
+            <td class="part">Mixed</td>
+            <td>FMP Basic ≈ 250 calls/day, largely US/EOD; global India coverage is a paid tier. Free India fundamentals are the weak spot.</td>
+          </tr>
+          <tr>
+            <td><b>Technicals</b></td>
+            <td>Computed in-process from OHLCV</td>
+            <td class="yes">N/A (derived)</td>
+            <td>Free forever. Don't pay an API for pre-computed indicators — compute them.</td>
+          </tr>
+          <tr>
+            <td><b>Quarterly results / decks</b></td>
+            <td>BSE/NSE corporate filings &amp; announcements; company IR page</td>
+            <td class="yes">Yes (exchange)</td>
+            <td>Free. The exchange announcement feeds link the actual result PDFs and investor presentations.</td>
+          </tr>
+          <tr>
+            <td><b>News (daily store)</b></td>
+            <td>Exchange announcement feeds + reputable financial RSS; GDELT for breadth</td>
+            <td class="part">Announcements official</td>
+            <td>RSS + announcements are free. Treat announcements as ground truth, articles as commentary.</td>
+          </tr>
+          <tr>
+            <td><b>Analyst consensus</b></td>
+            <td>Finnhub (targets/recommendation trends) · FMP estimates</td>
+            <td class="no">Aggregator</td>
+            <td><b>Hardest for India on free tiers.</b> Coverage is patchy; may need a paid tier or careful sourcing. Score should degrade gracefully when absent.</td>
+          </tr>
+          <tr>
+            <td><b>Peer set</b></td>
+            <td>Exchange sector-index constituents; industry classification</td>
+            <td class="yes">Yes (exchange)</td>
+            <td>Free. Reuse the Fundamentals agent across the peer list.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout warn">
+      <span class="tag">Two commercial realities to design around now</span>
+      <p><b>Licensing:</b> several "free" tiers (Alpha Vantage, FMP Basic) are <em>personal-use</em> — a commercial product serving retail investors needs proper market-data licensing and, in India, awareness of exchange redistribution rules. <b>Unofficial endpoints:</b> the popular NSE-scraping libraries hit undocumented endpoints and break without notice; fine to prototype, risky to depend on. Wrap each source behind an adapter interface so swapping providers is a config change, not a rewrite.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6. SCORING ============ -->
+<section id="scoring">
+  <div class="wrap">
+    <p class="kicker"><span class="num">06</span> The 1–10 verdict</p>
+    <h2>A transparent, weighted rubric — not a vibe</h2>
+    <p>Don't ask a model "rate this 1–10". Compute a base score from rule-based sub-scores over real numbers, then let the LLM nudge it within a tight band with written justification. The score is <strong>auditable</strong>: a reader can see exactly which dimension pulled it up or down.</p>
+
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Dimension</th><th>Weight</th><th>How the sub-score is computed</th><th>Plane</th></tr></thead>
+        <tbody>
+          <tr><td><b>Fundamentals quality</b></td><td class="mono">22%</td><td>Growth, margins, ROE/ROCE, leverage vs. thresholds &amp; own trend</td><td>Deterministic</td></tr>
+          <tr><td><b>Results trajectory (4Q)</b></td><td class="mono">18%</td><td>Revenue/EPS/margin direction across last four quarters + guidance tone</td><td>Det. + LLM tone</td></tr>
+          <tr><td><b>Valuation</b></td><td class="mono">18%</td><td>Multiples vs. own 5yr median <em>and</em> vs. peer median</td><td>Deterministic</td></tr>
+          <tr><td><b>Technicals / momentum</b></td><td class="mono">12%</td><td>Trend, RSI regime, 52w position, volume confirmation</td><td>Deterministic</td></tr>
+          <tr><td><b>Analyst consensus</b></td><td class="mono">12%</td><td>Rating skew, target vs. price, revision direction</td><td>Deterministic</td></tr>
+          <tr><td><b>Peer positioning</b></td><td class="mono">10%</td><td>Percentile rank within peer set on key metrics</td><td>Deterministic</td></tr>
+          <tr><td><b>News / sentiment</b></td><td class="mono">8%</td><td>Windowed sentiment + material-event flags from stored corpus</td><td>LLM over evidence</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="rubric-total">
+      <div class="big">1–10</div>
+      <p>Weighted sub-scores (0–100) map to a 1–10 band. The LLM may adjust <strong>±1 band, clamped</strong>, and must justify it in text. Crucially, a <em>confidence</em> figure rides alongside: if key dimensions are missing (e.g. no consensus for a small-cap), the system reports lower confidence — or "insufficient data" — rather than manufacturing a clean 7.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 7. GUARDRAILS ============ -->
+<section id="guardrails">
+  <div class="wrap">
+    <p class="kicker"><span class="num">07</span> Guardrails</p>
+    <h2>Keeping it honest — hallucination and beyond</h2>
+    <p class="muted">Layered defence. The first few are structural (the model <em>can't</em> misbehave); the rest are checks, policy, and operational safety.</p>
+
+    <div class="guards">
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Deterministic numeric plane</h4>
+        <p>LLMs read numbers, never mint them. Every figure originates from an API or from code. This alone removes the most common class of finance hallucination.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Mandatory provenance</h4>
+        <p>Each datum carries <code>{source, url, as_of, fetched_at}</code>. No provenance ⇒ not eligible for the report. Provenance is a hard schema requirement, not metadata.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Grounded generation</h4>
+        <p>The synthesis prompt contains only the evidence store and an explicit instruction: use nothing outside it; "data unavailable" is a valid, expected answer.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Numeric fact-check pass</h4>
+        <p>After the model writes prose, extract every number it used and verify each one exists in the evidence store within tolerance. Unmatched numbers are flagged and stripped before the report renders.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Schema validation on every agent output</h4>
+        <p>Each agent emits validated JSON (Pydantic / JSON Schema). Malformed output is discarded and the run is marked <em>degraded</em> for that dimension rather than silently trusted.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Cross-source reconciliation</h4>
+        <p>Key fields (price, market cap, EPS) are checked against two sources. Divergence beyond tolerance raises a flag — you never silently average conflicting truth.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Freshness &amp; as-of hygiene</h4>
+        <p>Never mix as-of dates in one comparison. Stale data is flagged and surfaced; the report shows the recency of every block so a reader knows what they're looking at.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Confidence &amp; graceful abstention</h4>
+        <p>Coverage is scored per dimension. Missing or conflicting inputs lower confidence and can suppress the headline score. Abstaining beats a confident fabrication.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Prompt-injection defence</h4>
+        <p>News articles and result PDFs are untrusted external text. They enter the model as data, wrapped and labelled, never as instructions; embedded directives are ignored. The parsing model has no tools and no autonomy.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Bounded LLM influence on the score</h4>
+        <p>Deterministic base; model adjustment clamped to ±1 band with a mandatory written rationale. The model can't quietly override the arithmetic.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Determinism controls</h4>
+        <p>Low temperature, structured decoding, and a self-consistency second pass on the qualitative summary — disagreement between passes lowers confidence.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Rate-limit, retry, circuit-break, cache</h4>
+        <p>Per-source limiters and breakers; cache-first; idempotent per <code>(ticker, date)</code> so a re-run doesn't re-hit APIs or double-count news.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Copyright &amp; IP discipline</h4>
+        <p>Never reproduce analyst-report or article text. Store metadata plus short extracts; paraphrase in output; consensus is aggregated numbers only, never a broker's copyrighted prose.</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Compliance &amp; disclaimer</h4>
+        <p>Every report is clearly informational, not investment advice — relevant given SEBI's research-analyst framing and a retail audience. Data-licensing posture is explicit (see §05).</p></div></div>
+      <div class="guard"><div class="g-num"></div><div>
+        <h4>Full audit trail</h4>
+        <p>Each run logs sources hit, data versions, prompts, and raw model outputs — so any number in any report is reproducible and any bad output is debuggable after the fact.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 8. REPORT ============ -->
+<section id="report">
+  <div class="wrap">
+    <p class="kicker"><span class="num">08</span> The deliverable</p>
+    <h2>Three pages, built for a human to trust in 90 seconds</h2>
+    <p>Page one earns the read; page two shows the work; page three shows the receipts. The 5-year chart lives on page one because it's the fastest way for a reader to sanity-check everything else.</p>
+
+    <div class="pages">
+      <div class="page">
+        <div class="ph">Page 1 · Verdict</div>
+        <ul>
+          <li><b>Score 1–10 + confidence</b> badge</li>
+          <li>One-line investment thesis</li>
+          <li><b>5-year price chart</b> with volume + key events</li>
+          <li>Key stats strip: price, m-cap, P/E vs 5yr median &amp; peers, 52w range</li>
+          <li>Top 3 positives · Top 3 risks</li>
+          <li>Data freshness &amp; coverage indicator</li>
+        </ul>
+      </div>
+      <div class="page">
+        <div class="ph">Page 2 · Evidence</div>
+        <ul>
+          <li>Fundamentals &amp; valuation table</li>
+          <li><b>Results trajectory</b> — last 4 quarters, revenue / margin / EPS trend</li>
+          <li>Management tone &amp; guidance (from decks)</li>
+          <li>Technicals snapshot</li>
+          <li><b>Peer comparison</b> table with percentile ranks</li>
+        </ul>
+      </div>
+      <div class="page">
+        <div class="ph">Page 3 · Receipts</div>
+        <ul>
+          <li>News &amp; sentiment summary (paraphrased, cited)</li>
+          <li>Analyst consensus: rating spread, target vs price, revisions</li>
+          <li><b>Score breakdown</b> — every sub-score + weight</li>
+          <li>Full source list with <code>as_of</code> timestamps</li>
+          <li>Informational-only disclaimer</li>
+        </ul>
+      </div>
+    </div>
+    <p class="muted" style="margin-top:22px;">Render HTML → PDF for a crisp, consistent one-file artifact (WeasyPrint, or a headless-Chrome route if you want the chart rendered by a JS charting lib). This mirrors how you've built your other deliverables.</p>
+  </div>
+</section>
+
+<!-- ============ 9. BUILD ============ -->
+<section id="build">
+  <div class="wrap">
+    <p class="kicker"><span class="num">09</span> Build order &amp; stack fit</p>
+    <h2>A phased path that de-risks the hard parts first</h2>
+
+    <div class="phase">
+      <div class="p-label">Phase 0<span>data plane</span></div>
+      <div><h4>Adapters + evidence store + cache</h4>
+      <p>Source adapters behind one interface, the evidence-store schema, and cache-first fetching. No LLM yet. You can produce a numbers-only report at the end of this phase and it will already be trustworthy.</p></div>
+    </div>
+    <div class="phase">
+      <div class="p-label">Phase 1<span>news</span></div>
+      <div><h4>Daily ingestion + retrieval</h4>
+      <p>The cron job, dedup, storage, and keyword/semantic retrieval. Start accumulating the one asset that compounds with time.</p></div>
+    </div>
+    <div class="phase">
+      <div class="p-label">Phase 2<span>reasoning</span></div>
+      <div><h4>LLM agents with guardrails wired in</h4>
+      <p>Results-PDF reader, news sentiment, synthesis — each shipped <em>with</em> its schema validation, grounding, and fact-check pass. Guardrails are not a later phase.</p></div>
+    </div>
+    <div class="phase">
+      <div class="p-label">Phase 3<span>verdict</span></div>
+      <div><h4>Scoring engine + report renderer</h4>
+      <p>Deterministic rubric, bounded LLM adjustment, 3-page HTML→PDF output with the 5yr chart.</p></div>
+    </div>
+    <div class="phase">
+      <div class="p-label">Phase 4<span>hardening</span></div>
+      <div><h4>Cross-validation, confidence, audit, eval harness</h4>
+      <p>Golden-set of tickers with known-good outputs; regression-test the pipeline so a model or source swap can't silently degrade quality.</p></div>
+    </div>
+
+    <div class="callout">
+      <span class="tag">Stack fit — plays to what you already run</span>
+      <p>The deterministic plane is natural Java/Spring Boot; use <strong>Vert.x</strong> for the concurrent fan-out and <strong>Postgres + pgvector</strong> for the store. For the LLM plane you can stay in-stack with <strong>Spring AI</strong> or <strong>LangChain4j</strong>, or run a thin Python sidecar (LangGraph) if you want richer agent tooling. Either way, keep orchestration and prompts versioned alongside the code.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div><b>Veda · Multi-Agent Equity Analysis</b><br>Architecture &amp; guardrails design note</div>
+    <div>Source landscape verified July 2026. Free-tier limits and unofficial endpoints change — re-check before committing.<br><b>Informational only — not investment advice.</b></div>
+  </div>
+</footer>
+
+</body>
+</html>

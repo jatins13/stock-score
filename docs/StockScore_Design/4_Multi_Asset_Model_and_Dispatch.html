@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StockScore — Multi-Asset Model &amp; Analyzer Dispatch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0B2942;--ink-2:#071E30;--navy:#14395C;
+    --emerald:#177E5E;--emerald-dk:#0F5C44;--emerald-soft:#E6F1EC;
+    --paper:#FBFAF7;--panel:#F2F5F4;--panel-2:#EAF0EE;
+    --line:#DBE4E1;--line-2:#C7D3CF;--muted:#5A6B72;
+    --amber:#B45309;--amber-soft:#FBF1E4;--red:#9A3324;--code-bg:#0E2233;
+    --violet:#5B3A82;--violet-soft:#EEE7F5;--violet-line:#D8C9EA;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 28px;}
+
+  header.hero{background:linear-gradient(160deg,var(--ink-2) 0%,var(--ink) 55%,var(--navy) 100%);
+    color:#EAF1F5;padding:64px 0 56px;position:relative;overflow:hidden;}
+  header.hero::after{content:"";position:absolute;right:-120px;top:-120px;width:420px;height:420px;
+    background:radial-gradient(circle,rgba(23,126,94,.28),transparent 70%);}
+  .hero .wrap{position:relative;z-index:2;}
+  .eyebrow{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.22em;
+    text-transform:uppercase;color:#7FD4B4;margin:0 0 18px;}
+  h1{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(32px,5vw,50px);
+    line-height:1.06;margin:0 0 18px;letter-spacing:-.01em;}
+  h1 .green{color:#7FD4B4;font-style:italic;}
+  .lede{font-size:18px;max-width:740px;color:#C6D6DF;margin:0 0 26px;}
+  .hero-meta{display:flex;flex-wrap:wrap;gap:10px;}
+  .chip{font-family:'JetBrains Mono',monospace;font-size:12px;border:1px solid rgba(127,212,180,.35);
+    color:#BFE6D6;border-radius:999px;padding:6px 13px;background:rgba(23,126,94,.10);}
+
+  section{padding:52px 0;border-bottom:1px solid var(--line);}
+  section:last-of-type{border-bottom:none;}
+  .kicker{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--emerald);margin:0 0 10px;display:flex;align-items:center;gap:12px;}
+  .kicker .num{color:var(--line-2);}
+  h2{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:clamp(24px,3.4vw,34px);
+    line-height:1.12;margin:0 0 16px;letter-spacing:-.01em;color:var(--ink);}
+  h3{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:20px;margin:28px 0 10px;color:var(--ink);}
+  p{margin:0 0 16px;}
+  .muted{color:var(--muted);}
+  strong{color:var(--ink);font-weight:600;}
+
+  .callout{border-left:3px solid var(--emerald);background:var(--emerald-soft);
+    padding:18px 22px;border-radius:0 10px 10px 0;margin:22px 0;}
+  .callout.warn{border-left-color:var(--amber);background:var(--amber-soft);}
+  .callout .tag{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--emerald-dk);font-weight:600;display:block;margin-bottom:6px;}
+  .callout.warn .tag{color:var(--amber);}
+  .callout p:last-child{margin-bottom:0;}
+
+  .diagram-frame{background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px;margin:8px 0 4px;
+    box-shadow:0 1px 0 rgba(11,41,66,.04);}
+  .diagram-frame svg{width:100%;height:auto;display:block;}
+  figcaption{font-size:13px;color:var(--muted);margin-top:12px;text-align:center;}
+
+  code{font-family:'JetBrains Mono',monospace;font-size:13px;background:var(--panel-2);
+    padding:2px 6px;border-radius:4px;color:var(--emerald-dk);}
+  pre{background:var(--code-bg);color:#D6E6DE;border-radius:10px;padding:18px 20px;overflow-x:auto;
+    font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.55;margin:18px 0;}
+  pre .k{color:#7FD4B4;} pre .c{color:#6E8894;font-style:italic;} pre .s{color:#E0B36B;} pre .f{color:#9FC7E8;} pre .v{color:#C6A8E8;}
+
+  .table-scroll{overflow-x:auto;margin:20px 0;border:1px solid var(--line);border-radius:12px;}
+  table{border-collapse:collapse;width:100%;font-size:14px;min-width:680px;}
+  th,td{text-align:left;padding:12px 15px;border-bottom:1px solid var(--line);vertical-align:top;}
+  thead th{background:var(--ink);color:#DCE7EC;font-family:'JetBrains Mono',monospace;font-size:11px;
+    letter-spacing:.08em;text-transform:uppercase;font-weight:500;border-bottom:none;}
+  tbody tr:last-child td{border-bottom:none;}
+  tbody tr:nth-child(even){background:var(--panel);}
+  td b{color:var(--ink);}
+  .mono{font-family:'JetBrains Mono',monospace;font-size:12px;}
+  .shared{color:var(--emerald-dk);font-weight:600;}
+  .diverge{color:var(--violet);font-weight:600;}
+
+  .cols3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px;}
+  .acard{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;display:flex;flex-direction:column;}
+  .acard .ah{padding:12px 15px;color:#fff;font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.04em;}
+  .acard.eq .ah{background:var(--emerald);}
+  .acard.co .ah{background:var(--navy);}
+  .acard.fno .ah{background:var(--violet);}
+  .acard .body{padding:14px 15px;font-size:13.5px;color:#33454d;flex:1;}
+  .acard .body ul{margin:6px 0 0;padding-left:18px;}
+  .acard .body li{margin-bottom:4px;}
+  .acard .lbl{font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--muted);margin-top:12px;display:block;}
+  .acard .verdict{border-top:1px solid var(--line);padding:12px 15px;font-size:13px;background:var(--panel);}
+  .acard .verdict b{color:var(--ink);}
+
+  .now-defer{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;}
+  .nd{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;}
+  .nd .h{padding:11px 16px;font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#fff;}
+  .nd.now .h{background:var(--emerald);} .nd.later .h{background:var(--navy);}
+  .nd ul{margin:0;padding:14px 16px 16px 32px;font-size:14px;color:#33454d;}
+  .nd li{margin-bottom:7px;}
+
+  footer{background:var(--ink-2);color:#9FB4BF;padding:38px 0;font-size:13px;}
+  footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;}
+  footer b{color:#C6D6DF;}
+
+  @media(max-width:760px){ .cols3{grid-template-columns:1fr;} .now-defer{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">StockScore · Multi-Asset Design</p>
+    <h1>One engine,<br><span class="green">many asset classes.</span></h1>
+    <p class="lede">US equities and commodities are the same animal in different clothes — they ride the adapters you already have. F&amp;O is genuinely different, so it gets its own analyzer that <em>composes</em> the equity engine rather than bending it. Two schema fields and a dispatch make room for all of it, today, without building any of it yet.</p>
+    <div class="hero-meta">
+      <span class="chip">Single instrument table</span>
+      <span class="chip">Dispatch by asset_class</span>
+      <span class="chip">Verdict is polymorphic</span>
+      <span class="chip">F&amp;O composes the underlying</span>
+    </div>
+  </div>
+</header>
+
+<!-- 1. INSTRUMENT MODEL -->
+<section id="instrument">
+  <div class="wrap">
+    <p class="kicker"><span class="num">01</span> The keystone</p>
+    <h2>The instrument model absorbs everything</h2>
+    <p>Every asset — an Indian equity, AAPL, gold, a Nifty future, a Reliance call option — is one row in one table, distinguished by an <code>asset_class</code> discriminator. Two fields do the heavy lifting: the class tag, and an optional self-reference to the underlying for derivatives.</p>
+    <pre><span class="c">-- single table, discriminator + JSONB for class-specific fields</span>
+<span class="k">CREATE TABLE</span> instrument (
+    id            bigserial <span class="k">PRIMARY KEY</span>,
+    symbol        text <span class="k">NOT NULL</span>,        <span class="c">-- RELIANCE.NS, AAPL, GOLD, NIFTY24DEC24000CE</span>
+    asset_class   text <span class="k">NOT NULL</span>,        <span class="c">-- EQUITY | COMMODITY | FUTURE | OPTION</span>
+    market        text <span class="k">NOT NULL</span>,        <span class="c">-- NSE | BSE | NASDAQ | MCX | ...</span>
+    currency      text <span class="k">NOT NULL</span>,        <span class="c">-- INR | USD</span>
+    underlying_id bigint <span class="k">REFERENCES</span> instrument(id),  <span class="c">-- NULL for cash instruments</span>
+    meta          jsonb <span class="k">NOT NULL DEFAULT</span> <span class="s">'{}'</span>,  <span class="c">-- class-specific fields</span>
+    <span class="k">UNIQUE</span>(symbol, market)
+);
+<span class="c">-- meta examples:</span>
+<span class="c">--   EQUITY   → {"sector": "Energy", "isin": "INE002A01018"}</span>
+<span class="c">--   OPTION   → {"strike": 24000, "expiry": "2024-12-26", "opt_type": "CE", "lot": 50}</span>
+<span class="c">--   FUTURE   → {"expiry": "2024-12-26", "lot": 50, "contract": "NIFTY24DEC"}</span></pre>
+    <div class="callout">
+      <span class="tag">Three deliberate choices</span>
+      <p><strong>Single table, not one-per-class:</strong> ~80% of the pipeline (fetch price, compute technicals, store, render) is identical across classes, so a shared table keeps that path uniform — a <code>prices_eod</code> row for gold, a future, and AAPL all coexist because the instrument carries its class. <strong>JSONB <code>meta</code>, not sparse columns:</strong> strike/expiry/sector don't overlap across classes, so wide nullable columns would be mostly empty — JSONB holds only what each class needs and survives new fields. <strong><code>underlying_id</code> now, even though nothing uses it yet:</strong> this self-reference is the compositional hinge for F&amp;O (§04) and is painful to retrofit once instruments exist, so it costs nothing now and saves a migration later.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 2. DISPATCH -->
+<section id="dispatch">
+  <div class="wrap">
+    <p class="kicker"><span class="num">02</span> Dispatch</p>
+    <h2><code>run_analysis</code> becomes polymorphic on class</h2>
+    <p>The <code>run_analysis(instrument)</code> boundary from the scaling plan stays exactly where it is — it just looks up which analyzer to use. Each analyzer shares one skeleton (fetch → evidence → guardrails → verdict → render) and overrides only two things: <span class="diverge">which agents run</span> and <span class="diverge">what verdict comes out</span>.</p>
+    <pre><span class="k">def</span> <span class="f">run_analysis</span>(inst: Instrument) -> AnalysisResult:
+    analyzer = ANALYZERS[inst.asset_class]     <span class="c"># EQUITY→EquityAnalyzer, OPTION→FnOAnalyzer…</span>
+    <span class="k">return</span> analyzer.run(inst)                    <span class="c"># same boundary, still queue-dispatchable</span>
+
+<span class="k">class</span> <span class="f">BaseAnalyzer</span>:                          <span class="c"># the shared spine (template method)</span>
+    <span class="k">def</span> <span class="f">run</span>(self, inst) -> AnalysisResult:
+        ev      = self.build_evidence(inst)     <span class="c"># SHARED: gather(self.agents(inst))</span>
+        ev      = guardrails.validate(ev)        <span class="c"># SHARED: schema + numeric fact-check</span>
+        verdict = self.verdict(ev)               <span class="v"># DIVERGES per class</span>
+        report  = render(ev, verdict)            <span class="c"># SHARED pipeline, class-aware template</span>
+        <span class="k">return</span> persist(inst, ev, verdict, report) <span class="c"># SHARED: one analysis_run row</span>
+
+    <span class="k">def</span> <span class="f">agents</span>(self, inst) -> list[Agent]: ...   <span class="v"># DIVERGES — subclass supplies</span>
+    <span class="k">def</span> <span class="f">verdict</span>(self, ev) -> Verdict:    ...   <span class="v"># DIVERGES — subclass supplies</span></pre>
+
+    <figure class="diagram-frame">
+      <svg viewBox="0 0 900 400" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif">
+        <defs>
+          <marker id="d1" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+            <path d="M0,0 L9,4.5 L0,9 Z" fill="#14395C"/></marker>
+          <marker id="d2" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+            <path d="M0,0 L9,4.5 L0,9 Z" fill="#5B3A82"/></marker>
+          <style>
+            .lab{font-size:12.5px;fill:#0B2942;font-weight:600;}
+            .sub{font-size:10px;fill:#5A6B72;}
+            .fl{stroke:#14395C;stroke-width:1.5;fill:none;marker-end:url(#d1);}
+            .flv{stroke:#5B3A82;stroke-width:1.5;fill:none;marker-end:url(#d2);stroke-dasharray:5 4;}
+          </style>
+        </defs>
+        <rect x="330" y="16" width="240" height="46" rx="9" fill="#0B2942"/>
+        <text x="450" y="38" text-anchor="middle" class="lab" fill="#fff">run_analysis(instrument)</text>
+        <text x="450" y="53" text-anchor="middle" class="sub" fill="#9FC7B7">dispatch by asset_class</text>
+
+        <rect x="40"  y="110" width="240" height="70" rx="10" fill="#E6F1EC" stroke="#177E5E" stroke-width="1.3"/>
+        <text x="160" y="134" text-anchor="middle" class="lab">EquityAnalyzer</text>
+        <text x="160" y="152" text-anchor="middle" class="sub">India + US (adapter differs)</text>
+        <text x="160" y="168" text-anchor="middle" class="sub">price·tech·fund·results·peers·news</text>
+
+        <rect x="330" y="110" width="240" height="70" rx="10" fill="#EAF0EE" stroke="#14395C" stroke-width="1.3"/>
+        <text x="450" y="134" text-anchor="middle" class="lab">CommodityAnalyzer</text>
+        <text x="450" y="152" text-anchor="middle" class="sub">no fundamentals/consensus</text>
+        <text x="450" y="168" text-anchor="middle" class="sub">price·tech·news·macro</text>
+
+        <rect x="620" y="110" width="240" height="70" rx="10" fill="#EEE7F5" stroke="#5B3A82" stroke-width="1.3"/>
+        <text x="740" y="134" text-anchor="middle" class="lab">FnOAnalyzer</text>
+        <text x="740" y="152" text-anchor="middle" class="sub">chain·IV·OI·greeks·basis</text>
+        <text x="740" y="168" text-anchor="middle" class="sub">+ reads underlying ▲</text>
+
+        <!-- dispatch arrows -->
+        <path class="fl" d="M400,62 C300,86 220,96 175,108"/>
+        <path class="fl" d="M450,62 L450,108"/>
+        <path class="fl" d="M500,62 C620,86 700,96 730,108"/>
+
+        <!-- FnO composes underlying: arrow from FnO back to Equity/Commodity -->
+        <path class="flv" d="M620,150 C560,196 300,196 250,182"/>
+        <text x="435" y="210" text-anchor="middle" class="sub" fill="#5B3A82">F&amp;O consumes the underlying's analysis as input</text>
+
+        <!-- shared spine -->
+        <rect x="120" y="250" width="660" height="52" rx="10" fill="#177E5E"/>
+        <text x="450" y="272" text-anchor="middle" class="lab" fill="#fff">Shared spine</text>
+        <text x="450" y="290" text-anchor="middle" class="sub" fill="#CDEBE0">EvidenceStore · asyncio orchestration · guardrails · queue/worker · render · persist</text>
+
+        <path class="fl" d="M160,180 C160,220 300,240 340,248"/>
+        <path class="fl" d="M450,180 L450,248"/>
+        <path class="fl" d="M740,180 C740,220 600,240 560,248"/>
+
+        <!-- verdicts diverge -->
+        <rect x="90"  y="338" width="210" height="46" rx="9" fill="#fff" stroke="#177E5E" stroke-width="1.3"/>
+        <text x="195" y="360" text-anchor="middle" class="lab">EquityVerdict</text>
+        <text x="195" y="376" text-anchor="middle" class="sub">score 1–10 + subscores</text>
+        <rect x="345" y="338" width="210" height="46" rx="9" fill="#fff" stroke="#14395C" stroke-width="1.3"/>
+        <text x="450" y="360" text-anchor="middle" class="lab">CommodityVerdict</text>
+        <text x="450" y="376" text-anchor="middle" class="sub">reweighted trend view</text>
+        <rect x="600" y="338" width="210" height="46" rx="9" fill="#fff" stroke="#5B3A82" stroke-width="1.3"/>
+        <text x="705" y="360" text-anchor="middle" class="lab">DerivativesVerdict</text>
+        <text x="705" y="376" text-anchor="middle" class="sub">bias · IV regime · risk</text>
+
+        <path class="fl" d="M300,302 C260,318 220,326 195,336"/>
+        <path class="fl" d="M450,302 L450,336"/>
+        <path class="fl" d="M600,302 C640,318 680,326 705,336"/>
+      </svg>
+      <figcaption>One dispatch, three analyzers, one shared spine — and three different verdict shapes coming out the bottom.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- 3. THREE ANALYZERS -->
+<section id="three">
+  <div class="wrap">
+    <p class="kicker"><span class="num">03</span> Side by side</p>
+    <h2>What each analyzer supplies</h2>
+    <p>Same base class, same evidence store, same guardrails and queue. Only the agent list and the verdict change — and US equity isn't even a new analyzer, just a different adapter behind the same one.</p>
+
+    <div class="cols3">
+      <div class="acard eq">
+        <div class="ah">EquityAnalyzer</div>
+        <div class="body">
+          India &amp; US, unchanged from v1. US is adapter selection by <code>market</code>, not new logic — and free-tier data is <em>better</em> for US (SEC EDGAR is official + clean).
+          <span class="lbl">Agents</span>
+          <ul><li>price / history</li><li>technicals</li><li>fundamentals</li><li>results (4Q)</li><li>consensus · peers</li><li>news / sentiment</li><li>ownership &amp; flows<sup>★</sup></li></ul>
+          <span class="lbl" style="margin-top:8px;">★ block/bulk deals + shareholding-pattern deltas (official, free)</span>
+        </div>
+        <div class="verdict"><b>Verdict:</b> the 1–10 rubric (config-driven weights) + a red-flag override layer. See the Scoring &amp; Freshness note.</div>
+      </div>
+
+      <div class="acard co">
+        <div class="ah">CommodityAnalyzer</div>
+        <div class="body">
+          Gold, crude, metals. Same price + technical math; no company underneath, so five equity dimensions are permanently empty. Exercises your <code>coverage</code>/confidence path hard.
+          <span class="lbl">Agents</span>
+          <ul><li>price / history</li><li>technicals</li><li>news / sentiment</li><li>macro context</li></ul>
+        </div>
+        <div class="verdict"><b>Verdict:</b> rubric reweighted to present dimensions — a trend/momentum view, lower confidence by design.</div>
+      </div>
+
+      <div class="acard fno">
+        <div class="ah">FnOAnalyzer</div>
+        <div class="body">
+          The genuinely different one. A contract <em>on</em> an underlying, with its own primitives. New deterministic compute + agents; it doesn't modify the equity ones.
+          <span class="lbl">Agents (new)</span>
+          <ul><li>option chain analysis</li><li>IV rank / percentile</li><li>OI build-up · PCR · max-pain</li><li>greeks (options)</li><li>basis · roll (futures)</li><li>+ underlying analysis</li></ul>
+        </div>
+        <div class="verdict"><b>Verdict:</b> not a 1–10 stock score — a directional/volatility view with risk framing.</div>
+      </div>
+    </div>
+    <div class="callout warn">
+      <span class="tag">The rule that keeps this clean</span>
+      <p>Never put asset-class-specific logic <em>above</em> the analyzer. The moment you see <code>if asset_class == "OPTION"</code> inside the shared spine, the boundary has leaked — that branch belongs inside <code>FnOAnalyzer</code>. The spine should never know which class it's serving.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4. F&O COMPOSITION -->
+<section id="fno">
+  <div class="wrap">
+    <p class="kicker"><span class="num">04</span> The one genuinely new mechanic</p>
+    <h2>F&amp;O composes the underlying, it doesn't replace it</h2>
+    <p>This is why <code>underlying_id</code> earns its place in the schema now. An option's story starts with the underlying's story — so <code>FnOAnalyzer</code> resolves the underlying, runs (or reuses the cached) equity/commodity analysis, and folds it into the derivative's evidence as an <em>input</em>. The F&amp;O-specific compute (chain, IV, OI, greeks) layers on top.</p>
+    <pre><span class="k">class</span> <span class="f">FnOAnalyzer</span>(BaseAnalyzer):
+    <span class="k">def</span> <span class="f">build_evidence</span>(self, inst) -> EvidenceStore:
+        underlying   = load_instrument(inst.underlying_id)
+        under_result = run_analysis(underlying)      <span class="c"># reuse — hits analysis_run cache</span>
+        ev = super().build_evidence(inst)            <span class="c"># chain, IV, OI, greeks via own agents</span>
+        ev.underlying = under_result                 <span class="c"># compose, don't duplicate</span>
+        <span class="k">return</span> ev
+
+    <span class="k">def</span> <span class="f">verdict</span>(self, ev) -> DerivativesVerdict:
+        <span class="k">return</span> DerivativesVerdict(
+            underlying_bias = ev.underlying.verdict.direction,  <span class="c"># inherited signal</span>
+            iv_regime       = classify_iv(ev.iv_rank),
+            oi_signal       = read_oi_buildup(ev.chain),
+            event_risk      = [expiry_proximity(inst), earnings_window(ev)],
+        )</pre>
+    <div class="callout">
+      <span class="tag">Why this is the right shape</span>
+      <p>The underlying analysis is already computed and cached (one <code>analysis_run</code> per ticker per day, shared across everyone). F&amp;O reuses it for free rather than recomputing, and the derivative verdict can honestly say "the underlying scores 7/10 bullish, and here's the volatility/positioning overlay." Composition, not duplication — and the cache you built for scaling pays off again here.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 5. VERDICT POLYMORPHISM -->
+<section id="verdict">
+  <div class="wrap">
+    <p class="kicker"><span class="num">05</span> The verdict</p>
+    <h2>Reserve the concept, vary the shape</h2>
+    <p>The mistake would be forcing every asset into a universal 1–10. Instead, the evidence store reserves a <code>verdict</code> slot, but its concrete type is class-specific — stored as JSONB with a <code>type</code> discriminator so the report renderer and the app both pick the right template.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Class</th><th>Verdict type</th><th>Headline output</th><th>1–10 score?</th></tr></thead>
+        <tbody>
+          <tr><td><b>Equity</b></td><td class="mono">EquityVerdict</td><td>Weighted rubric + subscores + confidence</td><td class="shared">Yes</td></tr>
+          <tr><td><b>Commodity</b></td><td class="mono">CommodityVerdict</td><td>Trend/momentum view; rubric reweighted to price + news + macro</td><td class="shared">Yes (reweighted)</td></tr>
+          <tr><td><b>Future / Option</b></td><td class="mono">DerivativesVerdict</td><td>Directional bias, IV regime, OI signals, event/expiry risk</td><td class="diverge">No — different object</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">Because it's <code>verdict JSONB</code> in <code>analysis_run</code> with a <code>type</code> tag, adding a fourth verdict shape later (say, a pairs/spread view) needs no schema change — just a new type and a renderer for it.</p>
+  </div>
+</section>
+
+<!-- 6. NOW / DEFER -->
+<section id="nowdefer">
+  <div class="wrap">
+    <p class="kicker"><span class="num">06</span> Sequencing</p>
+    <h2>What to do today, what to leave alone</h2>
+    <div class="now-defer">
+      <div class="nd now"><div class="h">Do now — cheap, hard to retrofit</div>
+        <ul>
+          <li>Add <code>asset_class</code>, <code>underlying_id</code>, <code>meta</code> to the instrument model.</li>
+          <li>Route through <code>run_analysis(instrument)</code> that dispatches by class.</li>
+          <li>Write v1 as <code>EquityAnalyzer</code>, not "the analyzer" — subclass a <code>BaseAnalyzer</code> even with one child.</li>
+          <li>Store the verdict as typed JSONB, not a hardcoded score column.</li>
+          <li>Externalize rubric weights + red-flag overrides into a tunable config profile per asset class (Scoring &amp; Freshness note).</li>
+        </ul>
+      </div>
+      <div class="nd later"><div class="h">Defer — additive when the need is real</div>
+        <ul>
+          <li>Option-chain / IV / greeks tables and compute.</li>
+          <li>US adapters (new <code>MarketSource</code>/<code>FilingsSource</code> impls; EDGAR for filings).</li>
+          <li>Commodity macro agents and MCX data feeds.</li>
+          <li>The F&amp;O and commodity analyzers themselves.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="callout">
+      <span class="tag">Data-sourcing note for when you get there</span>
+      <p>The expansion leans <em>more</em> on official sources, not less. US filings come from <strong>SEC EDGAR</strong> — an official, free, clean API (a relief after the Indian scramble). Indian F&amp;O has an official free <strong>NSE F&amp;O bhavcopy</strong>, and commodities have <strong>MCX</strong>. So the multi-asset future fits the "official where possible" principle better than the equity present does.</p>
+    </div>
+    <div class="callout warn">
+      <span class="tag">Don't over-abstract now</span>
+      <p>Resist generalizing the scoring engine to "handle any asset class" today. You'll model F&amp;O far better once you've lived with the equity version and know what questions you actually want answered. Build the two schema fields and the dispatch — that's the whole down-payment. The analyzers come when you reach them.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div><b>StockScore · Multi-Asset Model &amp; Dispatch</b><br>Equities → commodities → US → F&amp;O, additively</div>
+    <div>Down-payment today: <b>asset_class + underlying_id + dispatch.</b><br>Everything else is a later, additive analyzer.</div>
+  </div>
+</footer>
+
+</body>
+</html>
